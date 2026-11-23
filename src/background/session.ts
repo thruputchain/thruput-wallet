@@ -40,18 +40,24 @@ export function createSession({
   // This instance's view. Lock clears it at once, before storage is written.
   let active: UnlockRecord | null = null;
   let epoch = 0;
-  // True while a lock has not yet cleared `storage.session`. Activity and the
-  // lock alarm retry the write.
-  let clearPending = false;
+  // The epoch of a lock that has not yet cleared `storage.session`, or null.
+  // Activity and the lock alarm retry the write, but only while no unlock has
+  // started since, so a retry can never erase a newer session.
+  let clearPendingEpoch: number | null = null;
 
   const duration = () => settings.get().autoLockMinutes * 60_000;
 
   async function save(next: UnlockRecord) {
     const started = epoch;
-    await record.set(next);
+    try {
+      await record.set(next);
+    } catch (error) {
+      // A failed unlock leaves storage unknown, so clear it on a later retry.
+      if (started === epoch && active === null) clearPendingEpoch = epoch;
+      throw error;
+    }
     // A lock during the write wins. Its own write is queued after this one.
     if (started !== epoch) return;
-    clearPending = false;
     active = next;
     await browser.alarms.create(LOCK_ALARM, { when: next.deadline });
   }
@@ -77,10 +83,16 @@ export function createSession({
    * deadline. Activity and the alarm retry the write.
    */
   async function clearSavedSession() {
-    clearPending = true;
+    const started = epoch;
+    clearPendingEpoch = started;
     await record.set(null);
-    clearPending = false;
-    await browser.alarms.clear(LOCK_ALARM);
+    if (clearPendingEpoch === started) clearPendingEpoch = null;
+    if (started === epoch) await browser.alarms.clear(LOCK_ALARM);
+  }
+
+  /** Retry a failed lock write, if no unlock has started since that lock. */
+  function retryClear(): Promise<void> | undefined {
+    return clearPendingEpoch === epoch ? clearSavedSession() : undefined;
   }
 
   return {
@@ -114,7 +126,8 @@ export function createSession({
 
     /** Record user activity, which delays auto-lock. */
     async touch() {
-      if (clearPending) return clearSavedSession();
+      const retry = retryClear();
+      if (retry) return retry;
       if (
         isUnlocked() &&
         active!.deadline - now() < duration() - TOUCH_INTERVAL_MS
@@ -123,9 +136,10 @@ export function createSession({
     },
 
     async handleAlarm(name: string) {
-      if (name === LOCK_ALARM && clearPending) return clearSavedSession();
-      if (name === LOCK_ALARM && active !== null && active.deadline <= now())
-        await lock();
+      if (name !== LOCK_ALARM) return;
+      const retry = retryClear();
+      if (retry) return retry;
+      if (active !== null && active.deadline <= now()) await lock();
     },
 
     epoch: () => epoch,

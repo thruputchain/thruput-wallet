@@ -159,6 +159,40 @@ describe("epochs", () => {
     expect(session.isUnlocked()).toBe(false);
   });
 
+  it("does not let a lock retry erase an unlock that is still writing", async () => {
+    const { session } = await startSession();
+    await session.unlock(KEY);
+    vi.spyOn(browser.storage.session, "set").mockRejectedValueOnce(
+      new Error("failed"),
+    );
+    await expect(session.lock()).rejects.toThrow("failed");
+
+    const unlocking = session.unlock(KEY);
+    await session.touch();
+    await session.handleAlarm(LOCK_ALARM);
+    await unlocking;
+
+    expect(session.isUnlocked()).toBe(true);
+    expect((await browser.storage.session.get("unlock")).unlock).not.toBeNull();
+    expect(await browser.alarms.get(LOCK_ALARM)).toBeDefined();
+  });
+
+  it("clears an old session when an unlock after a failed lock also fails", async () => {
+    const { session } = await startSession();
+    await session.unlock(KEY);
+    vi.spyOn(browser.storage.session, "set")
+      .mockRejectedValueOnce(new Error("lock failed"))
+      .mockRejectedValueOnce(new Error("unlock failed"));
+    await expect(session.lock()).rejects.toThrow("lock failed");
+    await expect(session.unlock(KEY)).rejects.toThrow("unlock failed");
+
+    await session.touch();
+    expect(session.isUnlocked()).toBe(false);
+    expect(
+      (await browser.storage.session.get("unlock")).unlock ?? null,
+    ).toBeNull();
+  });
+
   it("does not let a new unlock cancel a lock write that is still failing", async () => {
     const { session } = await startSession();
     await session.unlock(KEY);
