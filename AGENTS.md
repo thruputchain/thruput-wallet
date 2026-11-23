@@ -1,0 +1,33 @@
+# AGENTS.md
+
+## Project
+
+- The Thruput Wallet is a browser extension for Chrome and Firefox. It is the main Thruput wallet.
+- The accepted design is the Linear document "Thruput Wallet design", attached to GH-714. Read it before you change architecture, storage, the provider or approvals. Do not add design or plan documents to this repo.
+- This is a beta MVP for Futurenet and local nodes, with no real funds. Keep the code simple; the design lists what waits until mainnet.
+
+## Setup
+
+- Use npm and the checked-in `package-lock.json`. Develop with Node 24 (`.nvmrc`). The floor is Node 22.12.
+- `.npmrc` sets `ignore-scripts=true` and `save-exact=true`. Pin every dependency to an exact version.
+- All dependencies, including `@thruputchain/*`, install from the public npm registry.
+- WXT generates types in `.wxt/`. `npm run typecheck` runs `wxt prepare` first. Run `npm run prepare:types` after a fresh install if your editor shows missing types.
+
+## Verify
+
+- Before a pull request, run `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build` and `npm run build:firefox`.
+- `npm run lint:firefox` runs `web-ext lint` on the Firefox build. Run `npm run build:firefox` first. The warnings about `data_collection_permissions` and React's `innerHTML` are expected.
+- CI runs the same checks and uploads both builds as artifacts.
+
+## Architecture
+
+- `src/entrypoints/` holds the WXT entrypoints. `src/background/` will hold the background modules, `src/shared/` code that several contexts use, and `src/ui/` shared React components. See the design for the module list.
+- WXT auto-imports are off (`imports: false`). Import `browser` from `wxt/browser` and helpers from `wxt/utils/*`.
+- Both browsers build MV3. Chrome runs the background as a service worker; Firefox runs it as an event page. Do not depend on either one.
+- Keys, RPC and storage live only in the background. UI pages talk to it through one typed message API.
+- The extension CSP allows only bundled scripts. Never add `eval`, `new Function`, inline scripts, or remote code or fonts.
+- Use `@thruputchain/client` for validation, encoding, decoding, signing and outcomes. Do not copy SDK logic.
+
+## Local node
+
+- Use `@thruputchain/testkit` for test nodes. A plain `thruput node` allows only one node per user; never stop a node that you did not start.
