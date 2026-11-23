@@ -8,7 +8,7 @@
 
 ## Setup
 
-- Use npm and the checked-in `package-lock.json`. Develop with Node 24 (`.nvmrc`). The floor is Node 22.12.
+- Use npm and the checked-in `package-lock.json`. Develop with Node 24 (`.nvmrc`). The floor is Node 22.13, because ESLint requires it.
 - `.npmrc` sets `ignore-scripts=true` and `save-exact=true`. Pin every dependency to an exact version.
 - All dependencies, including `@thruputchain/*`, install from the public npm registry.
 - WXT generates types in `.wxt/`. `npm run typecheck` runs `wxt prepare` first. Run `npm run prepare:types` after a fresh install if your editor shows missing types.

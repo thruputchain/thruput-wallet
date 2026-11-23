@@ -6,7 +6,7 @@ A browser wallet for [Thruput](https://www.thruput.network/), for Chrome and Fir
 
 ## Requirements
 
-- Node.js 24 (see `.nvmrc`; 22.12 or later works)
+- Node.js 24 (see `.nvmrc`). Node.js 22.13 or later also works.
 - npm
 - Chrome 120 or later, or Firefox 128 or later
 
