@@ -24,7 +24,10 @@
 - `src/entrypoints/` holds the WXT entrypoints. `src/background/` will hold the background modules, `src/shared/` code that several contexts use, and `src/ui/` shared React components. See the design for the module list.
 - WXT auto-imports are off (`imports: false`). Import `browser` from `wxt/browser` and helpers from `wxt/utils/*`.
 - Both browsers build MV3. Chrome runs the background as a service worker; Firefox runs it as an event page. Do not depend on either one.
-- Keys, RPC and storage live only in the background. UI pages talk to it through one typed message API.
+- Keys, RPC and storage live only in the background. UI pages talk to it through one typed message API: add an operation to `src/shared/messages.ts` (input schema and output type), add its handler in `src/background/handlers.ts`, and call it with `callWallet` from `src/shared/wallet.ts`.
+- Background modules are factories (`createStore`, `createSession`, ...) wired in `src/background/index.ts`. Each storage key has one owner module, registered with `store.item`. A change to a stored shape needs a migration in `createStore`.
+- Async work that has an effect reads `session.epoch()` before it starts and calls `session.assertEpoch` before the effect.
+- Input schemas use Valibot. Do not use Zod: its bundle contains `new Function`, which the CSP rule below forbids and Firefox's linter flags.
 - The extension CSP allows only bundled scripts. Never add `eval`, `new Function`, inline scripts, or remote code or fonts.
 - Use `@thruputchain/client` for validation, encoding, decoding, signing and outcomes. Do not copy SDK logic.
 

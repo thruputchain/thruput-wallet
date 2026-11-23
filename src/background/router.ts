@@ -1,0 +1,61 @@
+import * as v from "valibot";
+import { browser, type Browser } from "wxt/browser";
+import { serializeError, WalletError } from "@/shared/errors";
+import {
+  operations,
+  type CheckedInput,
+  type Operation,
+  type OperationOutputs,
+  type UiRequest,
+  type UiResponse,
+} from "@/shared/messages";
+
+export type Handlers = {
+  [O in Operation]: (input: CheckedInput<O>) => Promise<OperationOutputs[O]>;
+};
+
+export interface RouterOptions {
+  handlers: Handlers;
+  /** Runs before each trusted request, for example to record activity. */
+  beforeHandle?: () => Promise<void>;
+}
+
+/** Only the wallet's own pages may call operations. Content scripts may not. */
+export function isTrustedSender(
+  sender: Browser.runtime.MessageSender,
+): boolean {
+  return (
+    sender.id === browser.runtime.id &&
+    typeof sender.url === "string" &&
+    sender.url.startsWith(browser.runtime.getURL("/"))
+  );
+}
+
+/** Check a UI request, run its handler, and build the reply. */
+export function createRouter({ handlers, beforeHandle }: RouterOptions) {
+  return async function route(
+    request: UiRequest,
+    sender: Browser.runtime.MessageSender,
+  ): Promise<UiResponse> {
+    try {
+      if (!isTrustedSender(sender))
+        throw new WalletError(
+          "forbidden",
+          "Only wallet pages can use this operation",
+        );
+      if (!Object.hasOwn(operations, request.op))
+        throw new WalletError("unknownOperation", "Unknown wallet operation");
+      const op = request.op;
+      const parsed = v.safeParse(operations[op], request.input);
+      if (!parsed.success)
+        throw new WalletError("invalidInput", "Invalid input");
+      await beforeHandle?.();
+      const handler = handlers[op] as (input: unknown) => Promise<unknown>;
+      return { ok: true, value: await handler(parsed.output) };
+    } catch (error) {
+      if (!(error instanceof WalletError))
+        console.error("Wallet operation failed", error);
+      return { ok: false, error: serializeError(error) };
+    }
+  };
+}

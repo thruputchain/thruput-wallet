@@ -1,0 +1,130 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { browser, type Browser } from "wxt/browser";
+import { fakeBrowser } from "wxt/testing/fake-browser";
+import { WalletError } from "@/shared/errors";
+import {
+  createUiRequest,
+  type UiRequest,
+  type WalletState,
+} from "@/shared/messages";
+import { createRouter, type Handlers } from "./router";
+
+beforeEach(() => fakeBrowser.reset());
+
+const state: WalletState = { locked: true, autoLockMinutes: 15 };
+
+function setup(overrides: Partial<Handlers> = {}) {
+  const handlers: Handlers = {
+    getState: vi.fn(async () => state),
+    lock: vi.fn(async () => state),
+    setAutoLock: vi.fn(async () => state),
+    ...overrides,
+  };
+  const beforeHandle = vi.fn(async () => {});
+  return {
+    handlers,
+    beforeHandle,
+    route: createRouter({ handlers, beforeHandle }),
+  };
+}
+
+const walletPage = (): Browser.runtime.MessageSender => ({
+  id: browser.runtime.id,
+  url: browser.runtime.getURL("/popup.html"),
+});
+
+describe("router", () => {
+  it("runs a valid request from a wallet page", async () => {
+    const { route, handlers, beforeHandle } = setup();
+    const response = await route(
+      createUiRequest("setAutoLock", { minutes: 5 }),
+      walletPage(),
+    );
+
+    expect(response).toEqual({ ok: true, value: state });
+    expect(handlers.setAutoLock).toHaveBeenCalledWith({ minutes: 5 });
+    expect(beforeHandle).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [
+      "a content script",
+      { id: browser.runtime.id, url: "https://example.com/" },
+    ],
+    [
+      "another extension",
+      { id: "other", url: "chrome-extension://other/popup.html" },
+    ],
+    ["an unknown sender", {}],
+  ])("rejects %s", async (_name, sender) => {
+    const { route, handlers, beforeHandle } = setup();
+    const response = await route(createUiRequest("lock", undefined), sender);
+
+    expect(response).toMatchObject({ ok: false, error: { code: "forbidden" } });
+    expect(handlers.lock).not.toHaveBeenCalled();
+    expect(beforeHandle).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unknown operation", async () => {
+    const { route } = setup();
+    const request = {
+      ...createUiRequest("lock", undefined),
+      op: "toString",
+    } as unknown;
+    const response = await route(request as UiRequest, walletPage());
+    expect(response).toMatchObject({
+      ok: false,
+      error: { code: "unknownOperation" },
+    });
+  });
+
+  it.each([{ minutes: 7 }, { minutes: 5, extra: true }, undefined])(
+    "rejects invalid input %j",
+    async (input) => {
+      const { route, handlers } = setup();
+      const request = {
+        ...createUiRequest("setAutoLock", { minutes: 5 }),
+        input,
+      } as UiRequest;
+      const response = await route(request, walletPage());
+
+      expect(response).toMatchObject({
+        ok: false,
+        error: { code: "invalidInput" },
+      });
+      expect(handlers.setAutoLock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("returns wallet errors from handlers", async () => {
+    const { route } = setup({
+      lock: async () => {
+        throw new WalletError("locked", "Unlock the wallet first");
+      },
+    });
+    const response = await route(
+      createUiRequest("lock", undefined),
+      walletPage(),
+    );
+    expect(response).toEqual({
+      ok: false,
+      error: { code: "locked", message: "Unlock the wallet first" },
+    });
+  });
+
+  it("hides the details of unexpected errors", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { route } = setup({
+      lock: async () => {
+        throw new Error("secret detail");
+      },
+    });
+    const response = await route(
+      createUiRequest("lock", undefined),
+      walletPage(),
+    );
+
+    expect(response).toMatchObject({ ok: false, error: { code: "internal" } });
+    expect(JSON.stringify(response)).not.toContain("secret detail");
+  });
+});

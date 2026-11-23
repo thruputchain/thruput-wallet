@@ -1,0 +1,65 @@
+import { browser } from "wxt/browser";
+import { serializeError } from "@/shared/errors";
+import { isUiRequest, type UiResponse } from "@/shared/messages";
+import { createHandlers } from "./handlers";
+import { createRouter } from "./router";
+import { createSession } from "./session";
+import { createSettings } from "./settings";
+import { createStore } from "./store";
+
+/**
+ * Build the background modules and connect them to browser events.
+ *
+ * Event listeners are added synchronously, so a background that the browser
+ * starts for an event receives that event. Each listener waits for `ready`,
+ * which reads storage, before it does anything.
+ */
+export function startBackground() {
+  const store = createStore();
+  const settings = createSettings(store);
+  const session = createSession({ store, settings });
+  const route = createRouter({
+    handlers: createHandlers({ session, settings }),
+    beforeHandle: session.touch,
+  });
+
+  const ready = (async () => {
+    await restrictStorageToExtensionPages();
+    await store.load();
+    await session.restore();
+  })();
+  ready.catch((error: unknown) =>
+    console.error("Wallet background failed to start", error),
+  );
+
+  browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (!isUiRequest(message)) return false;
+    ready
+      .then(() => route(message, sender))
+      .catch((error: unknown): UiResponse => ({
+        ok: false,
+        error: serializeError(error),
+      }))
+      .then(sendResponse);
+    // Keep the channel open for the async reply. This works in Chrome and Firefox.
+    return true;
+  });
+
+  browser.alarms.onAlarm.addListener((alarm) => {
+    void ready.then(() => session.handleAlarm(alarm.name));
+  });
+
+  return { ready, store, settings, session };
+}
+
+/** Content scripts must not read wallet storage. Not every browser supports this. */
+async function restrictStorageToExtensionPages() {
+  for (const area of [browser.storage.local, browser.storage.session]) {
+    try {
+      await area.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" });
+    } catch {
+      // Firefox does not support access levels. Its content scripts cannot
+      // read `storage.session`, and our content scripts never read storage.
+    }
+  }
+}
