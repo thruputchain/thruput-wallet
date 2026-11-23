@@ -40,6 +40,9 @@ export function createSession({
   // This instance's view. Lock clears it at once, before storage is written.
   let active: UnlockRecord | null = null;
   let epoch = 0;
+  // True while a lock has not yet cleared `storage.session`. Activity and the
+  // lock alarm retry the write.
+  let clearPending = false;
 
   const duration = () => settings.get().autoLockMinutes * 60_000;
 
@@ -48,6 +51,7 @@ export function createSession({
     await record.set(next);
     // A lock during the write wins. Its own write is queued after this one.
     if (started !== epoch) return;
+    clearPending = false;
     active = next;
     await browser.alarms.create(LOCK_ALARM, { when: next.deadline });
   }
@@ -61,10 +65,22 @@ export function createSession({
   }
 
   async function lock() {
-    // Change memory first: if a write below fails, this instance stays locked.
+    // Change memory first: if the write below fails, this instance stays locked.
     active = null;
     epoch++;
-    await Promise.all([record.set(null), browser.alarms.clear(LOCK_ALARM)]);
+    await clearSavedSession();
+  }
+
+  /**
+   * Remove the vault key from `storage.session`. If the write fails, the lock
+   * alarm stays, so a restart can restore the old session only until its
+   * deadline. Activity and the alarm retry the write.
+   */
+  async function clearSavedSession() {
+    clearPending = true;
+    await record.set(null);
+    clearPending = false;
+    await browser.alarms.clear(LOCK_ALARM);
   }
 
   return {
@@ -98,6 +114,7 @@ export function createSession({
 
     /** Record user activity, which delays auto-lock. */
     async touch() {
+      if (clearPending) return clearSavedSession();
       if (
         isUnlocked() &&
         active!.deadline - now() < duration() - TOUCH_INTERVAL_MS
@@ -106,6 +123,7 @@ export function createSession({
     },
 
     async handleAlarm(name: string) {
+      if (name === LOCK_ALARM && clearPending) return clearSavedSession();
       if (name === LOCK_ALARM && active !== null && active.deadline <= now())
         await lock();
     },

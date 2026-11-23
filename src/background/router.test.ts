@@ -65,6 +65,24 @@ describe("router", () => {
     expect(beforeHandle).not.toHaveBeenCalled();
   });
 
+  it("runs the operation when recording activity fails", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { handlers } = setup();
+    const failing = createRouter({
+      handlers,
+      beforeHandle: async () => {
+        throw new Error("storage failed");
+      },
+    });
+
+    const response = await failing(
+      createUiRequest("lock", undefined),
+      walletPage(),
+    );
+    expect(response).toEqual({ ok: true, value: state });
+    expect(handlers.lock).toHaveBeenCalledOnce();
+  });
+
   it("rejects an unknown operation", async () => {
     const { route } = setup();
     const request = {

@@ -127,7 +127,7 @@ describe("epochs", () => {
     ).toBeNull();
   });
 
-  it("locks memory even when the lock write fails", async () => {
+  it("stays locked when the lock write fails, and retries the write", async () => {
     const { session } = await startSession();
     await session.unlock(KEY);
     vi.spyOn(browser.storage.session, "set").mockRejectedValueOnce(
@@ -136,5 +136,39 @@ describe("epochs", () => {
 
     await expect(session.lock()).rejects.toThrow("failed");
     expect(session.isUnlocked()).toBe(false);
+    // The alarm stays, so the old session cannot outlive its deadline.
+    expect(await browser.alarms.get(LOCK_ALARM)).toBeDefined();
+
+    await session.touch();
+    expect(
+      (await browser.storage.session.get("unlock")).unlock ?? null,
+    ).toBeNull();
+    expect(await browser.alarms.get(LOCK_ALARM)).toBeUndefined();
+  });
+
+  it("does not restore a session after a failed lock once its deadline passes", async () => {
+    const first = await startSession();
+    await first.session.unlock(KEY);
+    vi.spyOn(browser.storage.session, "set").mockRejectedValueOnce(
+      new Error("failed"),
+    );
+    await expect(first.session.lock()).rejects.toThrow("failed");
+
+    time += 15 * MINUTE;
+    const { session } = await startSession();
+    expect(session.isUnlocked()).toBe(false);
+  });
+
+  it("does not let a new unlock cancel a lock write that is still failing", async () => {
+    const { session } = await startSession();
+    await session.unlock(KEY);
+    vi.spyOn(browser.storage.session, "set").mockRejectedValueOnce(
+      new Error("failed"),
+    );
+    await expect(session.lock()).rejects.toThrow("failed");
+
+    await session.unlock(KEY);
+    await session.touch();
+    expect(session.isUnlocked()).toBe(true);
   });
 });

@@ -105,6 +105,25 @@ describe("schema versions", () => {
     });
   });
 
+  it("finishes removing dropped keys on the next start", async () => {
+    await browser.storage.local.set({ schemaVersion: 1, old: "a" });
+    const migrations: Migration[] = [({ old: _old, ...rest }) => rest];
+    vi.spyOn(browser.storage.local, "remove").mockRejectedValueOnce(
+      new Error("failed"),
+    );
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await loadedItem(0, migrations);
+    expect(await browser.storage.local.get(null)).toEqual({
+      schemaVersion: 2,
+      old: "a",
+      pendingRemoval: ["old"],
+    });
+
+    await loadedItem(0, migrations);
+    expect(await browser.storage.local.get(null)).toEqual({ schemaVersion: 2 });
+  });
+
   it("refuses data from a newer wallet", async () => {
     await browser.storage.local.set({ schemaVersion: 2 });
     const store = createStore();

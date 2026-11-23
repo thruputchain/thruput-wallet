@@ -20,9 +20,13 @@ export async function callWallet<O extends Operation>(
   ...args: InputArgs<O>
 ): Promise<OperationOutputs[O]> {
   const input = args[0] as OperationInput<O>;
-  const response = (await browser.runtime.sendMessage(
-    createUiRequest(op, input),
-  )) as UiResponse<OperationOutputs[O]> | undefined;
+  let response: UiResponse<OperationOutputs[O]> | undefined;
+  try {
+    response = await browser.runtime.sendMessage(createUiRequest(op, input));
+  } catch {
+    // No receiver, or the background stopped before it answered.
+    response = undefined;
+  }
   if (!response)
     throw new WalletError(
       "unavailable",

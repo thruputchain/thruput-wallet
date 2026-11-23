@@ -49,7 +49,13 @@ export function createRouter({ handlers, beforeHandle }: RouterOptions) {
       const parsed = v.safeParse(operations[op], request.input);
       if (!parsed.success)
         throw new WalletError("invalidInput", "Invalid input");
-      await beforeHandle?.();
+      try {
+        await beforeHandle?.();
+      } catch (error) {
+        // Recording activity is best effort. It must never block an
+        // operation, for example a lock.
+        console.warn("Wallet activity update failed", error);
+      }
       const handler = handlers[op] as (input: unknown) => Promise<unknown>;
       return { ok: true, value: await handler(parsed.output) };
     } catch (error) {

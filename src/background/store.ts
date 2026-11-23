@@ -31,6 +31,8 @@ export interface Store {
 }
 
 const SCHEMA_VERSION_KEY = "schemaVersion";
+/** Keys that a migration dropped, saved until their removal succeeds. */
+const PENDING_REMOVAL_KEY = "pendingRemoval";
 
 /**
  * Storage with an in-memory copy, so that reads are synchronous.
@@ -111,7 +113,15 @@ export function createStore({ migrations = [] }: StoreOptions = {}): Store {
   }
 
   async function migrate() {
+    const pending = (await browser.storage.local.get(PENDING_REMOVAL_KEY))[
+      PENDING_REMOVAL_KEY
+    ];
+    if (Array.isArray(pending))
+      await removeDropped(pending.filter((key) => typeof key === "string"));
     const data = await browser.storage.local.get(null);
+    // Migrations never see the removal list. If removal failed again, the
+    // list stays and the next start retries it.
+    delete data[PENDING_REMOVAL_KEY];
     const stored = data[SCHEMA_VERSION_KEY];
     if (stored === undefined) {
       // A new install, or data from before versions existed, which is version 1.
@@ -138,11 +148,23 @@ export function createStore({ migrations = [] }: StoreOptions = {}): Store {
     if (from === schemaVersion && data[SCHEMA_VERSION_KEY] === schemaVersion)
       return;
     const removed = Object.keys(data).filter((key) => !(key in next));
+    // One write saves the new data, the version and the keys to remove, so a
+    // failed removal can finish on the next start.
     await browser.storage.local.set({
       ...next,
       [SCHEMA_VERSION_KEY]: schemaVersion,
+      ...(removed.length > 0 && { [PENDING_REMOVAL_KEY]: removed }),
     });
-    if (removed.length > 0) await browser.storage.local.remove(removed);
+    if (removed.length > 0) await removeDropped(removed);
+  }
+
+  /** Remove keys that a migration dropped. A failure only delays removal. */
+  async function removeDropped(keys: string[]) {
+    try {
+      await browser.storage.local.remove([...keys, PENDING_REMOVAL_KEY]);
+    } catch (error) {
+      console.warn("Could not remove old wallet data; will retry", error);
+    }
   }
 
   return { item, load, schemaVersion };
