@@ -98,11 +98,9 @@ export function createSignedApprovals({
     },
 
     /** Drop approvals that a session change makes invalid. */
-    async retire(stale: (approval: SignedApproval) => boolean) {
-      const current = item.get();
-      if (!current.some(stale)) return;
-      await item.update((draft) => draft.filter((entry) => !stale(entry)));
-    },
+    retire: (stale: (approval: SignedApproval) => boolean) =>
+      // In the queue, so that it also sees approvals that wait to be saved.
+      item.update((draft) => draft.filter((entry) => !stale(entry))),
 
     clear: () => item.set([]),
   };

@@ -801,6 +801,60 @@ describe("signing", () => {
     },
   );
 
+  it("does not broadcast when the wallet locks while it takes the approval", async () => {
+    const setup = await connected();
+    const result = await signed(setup);
+    const take = setup.signatures.take;
+    vi.spyOn(setup.signatures, "take").mockImplementation(async (...args) => {
+      const approval = await take(...args);
+      await setup.session.lock();
+      return approval;
+    });
+    const reply = await submit(setup, result.signedTransaction);
+    expect(reply.error).toMatchObject({ code: 4100 });
+    expect(setup.rpc.sendTransaction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the wallet locks", (setup: Connected) => setup.session.lock()],
+    [
+      "the site disconnects",
+      (setup: Connected) => setup.connections.revoke("futurenet", ORIGIN),
+    ],
+  ])(
+    "returns no signature, and keeps no approval, when %s while the wallet signs",
+    async (_, change) => {
+      const setup = await connected();
+      const seedFor = setup.accounts.seedFor;
+      vi.spyOn(setup.accounts, "seedFor").mockImplementation(async (id) => {
+        const seed = await seedFor(id);
+        await change(setup);
+        return seed;
+      });
+      const { reply, id } = await askToSign(setup);
+      setup.approvals.approve(id, []);
+      expect((await reply).error).toMatchObject({ code: 4100 });
+      const stored = await fakeBrowser.storage.session.get("approvals");
+      expect(stored.approvals ?? []).toEqual([]);
+    },
+  );
+
+  it("fails when the session changes while the window is open", async () => {
+    const setup = await connected();
+    const { reply, id } = await askToSign(setup);
+    // A network change starts a new epoch, as a lock does.
+    setup.session.advanceEpoch();
+    setup.approvals.approve(id, []);
+    expect((await reply).error).toMatchObject({ code: 4100 });
+  });
+
+  it("rejects when the page closes or navigates", async () => {
+    const setup = await connected();
+    const { reply } = await askToSign(setup);
+    setup.page.close();
+    expect((await reply).error).toMatchObject({ code: 4001 });
+  });
+
   it("retires unused signatures after a lock", async () => {
     const setup = await connected();
     const result = await signed(setup);

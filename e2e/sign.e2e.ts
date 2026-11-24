@@ -7,6 +7,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Page } from "./browsers";
 import {
+  decide,
   openDapp,
   startWallet,
   waitFor,
@@ -43,7 +44,7 @@ describe(`sign and submit (${BROWSER})`, () => {
 
   async function connect() {
     await dapp.click("Connect");
-    await (await waitForApproval(setup.browser, "Connect to")).click("Connect");
+    await decide(await waitForApproval(setup.browser, "Connect to"), "Connect");
     await waitForText(dapp, "status", "connected");
   }
 
@@ -59,7 +60,7 @@ describe(`sign and submit (${BROWSER})`, () => {
     expect(text).toContain("Compute limit");
     expect(text).toContain("1,000,000");
     expect(text).toContain("the network will drop this transaction");
-    await approval.click("Sign");
+    await decide(approval, "Sign");
     await waitForText(dapp, "result", "signed");
   });
 
@@ -69,7 +70,7 @@ describe(`sign and submit (${BROWSER})`, () => {
     });
     const approval = await requestSignature();
     expect(await approval.bodyText()).not.toContain("will drop");
-    await approval.click("Sign");
+    await decide(approval, "Sign");
     await waitForText(dapp, "result", "signed");
     const hash = await dapp.text("hash");
 
@@ -86,7 +87,7 @@ describe(`sign and submit (${BROWSER})`, () => {
   });
 
   it("signs and submits a batch with the same flow", async () => {
-    await (await requestSignature("Sign batch")).click("Sign");
+    await decide(await requestSignature("Sign batch"), "Sign");
     await waitForText(dapp, "result", "signed");
     const hash = await dapp.text("hash");
     await dapp.click("Submit");
@@ -102,12 +103,13 @@ describe(`sign and submit (${BROWSER})`, () => {
   });
 
   it("rejects when the user rejects", async () => {
-    await (await requestSignature()).click("Reject");
+    await decide(await requestSignature(), "Reject");
     await waitForText(dapp, "result", "error 4001");
   });
 
   it("rejects when the user closes the approval window", async () => {
-    await (await requestSignature()).close();
+    const approval = await requestSignature();
+    await approval.close();
     await waitForText(dapp, "result", "error 4001");
   });
 });

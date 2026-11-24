@@ -35,7 +35,9 @@ export function SignRequest({ approval }: { approval: SignApprovalView }) {
       <SiteHeader origin={approval.origin} />
       <dl className="grid gap-2 text-sm/5">
         <Detail label="Account">
-          <span className="font-medium">{account?.name}</span>{" "}
+          <span className="font-medium">
+            {account?.name ?? "Unknown account"}
+          </span>{" "}
           <span className="font-mono text-muted-foreground">
             {shorten(displayAddress(approval.account))}
           </span>
@@ -54,15 +56,25 @@ export function SignRequest({ approval }: { approval: SignApprovalView }) {
         <Detail label="Expires after block">
           {formatCount(transaction.expiryHeight)}
         </Detail>
-        <Detail label="Transaction hash">
-          <span className="font-mono">{shorten(transaction.hash)}</span>
-        </Detail>
       </dl>
-      {exceedsFreeBalance(transaction) && (
+      <div className="grid gap-0.5 text-sm/5">
+        <p className="text-muted-foreground">Transaction hash</p>
+        <p className="font-mono text-xs/4 break-all text-foreground">
+          {transaction.hash}
+        </p>
+      </div>
+      {transaction.freeBalance === null ? (
         <Notice tone="warning">
-          The compute limit is larger than this account's free balance, so the
-          network will drop this transaction. Add funds to the account first.
+          The wallet could not read this account's free balance. If it does not
+          cover the compute limit, the network will drop this transaction.
         </Notice>
+      ) : (
+        exceedsFreeBalance(transaction) && (
+          <Notice tone="warning">
+            The compute limit is larger than this account's free balance, so the
+            network will drop this transaction. Add funds to the account first.
+          </Notice>
+        )
       )}
       <Notice>
         The wallet cannot show what this transaction does yet. Sign it only if
@@ -103,7 +115,7 @@ function Detail({
   return (
     <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5">
       <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 truncate text-right text-foreground">
+      <dd className="min-w-0 text-right break-words text-foreground">
         {children}
       </dd>
       {hint && (

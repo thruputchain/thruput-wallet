@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   callWallet,
+  decide,
   openDapp,
   startWallet,
   waitForApproval,
@@ -28,7 +29,7 @@ describe(`connect (${BROWSER})`, () => {
       setup.browser,
       "Connect to 127.0.0.1",
     );
-    await approval.click("Connect");
+    await decide(approval, "Connect");
 
     // `connected`, not `wrongNetwork`: the wallet's network matches the
     // dapp's. The address is the wallet's account.

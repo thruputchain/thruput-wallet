@@ -14,6 +14,7 @@ import {
 } from "@thruputchain/client";
 import {
   assertWalletTransaction,
+  MAX_DEFAULT_WALLET_CALLS,
   MAX_WALLET_ACCOUNTS,
   parseProviderRequest,
   parseSignedTransactionHex,
@@ -42,13 +43,16 @@ import {
 } from "@/shared/bridge";
 import { WalletError } from "@/shared/errors";
 import type { TransactionSummary, WalletAccount } from "@/shared/messages";
-import { MAX_BATCH_CALLS } from "@/shared/provider";
 import type { AccountsModule } from "./accounts";
 import type { ApprovalsModule } from "./approvals";
 import type { ConnectionsModule } from "./connections";
 import type { NetworksModule } from "./networks";
 import type { SessionModule } from "./session";
-import type { SignedApprovalsModule, SignedScope } from "./signatures";
+import {
+  signedDigest,
+  type SignedApprovalsModule,
+  type SignedScope,
+} from "./signatures";
 import type { Store } from "./store";
 
 /** A document that has used the wallet, so that it gets session changes. */
@@ -174,6 +178,20 @@ export function createProvider({
         account: account.address,
       },
     };
+  }
+
+  /**
+   * Throw unless the session is still the one from `started`, and the site
+   * may still use the account on the network.
+   */
+  function assertAllowed(started: number, scope: SignedScope) {
+    try {
+      session.assertEpoch(started);
+    } catch (error) {
+      throw toProviderError(error);
+    }
+    if (!mayUse(scope.origin, scope.networkId, scope.account))
+      throw new WalletProviderError(4100, "The site's session changed");
   }
 
   /**
@@ -370,7 +388,7 @@ export function createProvider({
         const capabilities: WalletCapabilities = {
           account: scope.account,
           networkHash: scope.networkHash,
-          atomicBatch: { maxCalls: MAX_BATCH_CALLS },
+          atomicBatch: { maxCalls: MAX_DEFAULT_WALLET_CALLS },
         };
         return capabilities;
       }
@@ -393,21 +411,17 @@ export function createProvider({
     // A lock, an unlock or a network change starts a new epoch. Signing
     // stops if any of them happens before it ends.
     const started = session.epoch();
-    const assertCurrent = () => {
-      try {
-        session.assertEpoch(started);
-      } catch (error) {
-        throw toProviderError(error);
-      }
-    };
     const { account, scope } = await scopeOf(origin, params);
     // The parser enforces the size limit that leaves room for the signature.
     const transaction = parseTransactionHex(params.transaction);
     assertWalletTransaction(transaction, toWire(account));
     const summary = await summarize(transaction, params.transaction, account);
-    // The page or the session can change while the wallet reads the balance.
-    if (!isOpen()) throw new WalletProviderError(4900, "The page closed");
-    assertCurrent();
+    // The page, the session or the site's access can change at each wait.
+    const checkpoint = () => {
+      if (!isOpen()) throw new WalletProviderError(4900, "The page closed");
+      assertAllowed(started, scope);
+    };
+    checkpoint();
     await approvals.requestSign({
       origin,
       documentId,
@@ -415,16 +429,22 @@ export function createProvider({
       account: account.address,
       transaction: summary,
     });
-    assertCurrent();
-    // The site can lose the account, for example by a disconnect.
-    await scopeOf(origin, params);
+    checkpoint();
     const result = await sign(account, transaction, params);
     // Before the write, so that an approval never outlives a lock that
-    // cleared the others; after it, so that the site never gets a signature
-    // from an ended session.
-    assertCurrent();
+    // cleared the others.
+    checkpoint();
     await signatures.add(scope, result);
-    assertCurrent();
+    try {
+      checkpoint();
+    } catch (error) {
+      // The site will not get the signature, so nothing may submit it.
+      const digest = signedDigest(result.signedTransaction);
+      await signatures
+        .retire((approval) => approval.digest === digest)
+        .catch(() => undefined);
+      throw error;
+    }
     return result;
   }
 
@@ -491,6 +511,7 @@ export function createProvider({
     origin: string,
     params: { account: string; networkHash: string; signedTransaction: string },
   ): Promise<{ hash: string }> {
+    const started = session.epoch();
     const { scope } = await scopeOf(origin, params);
     const approval = await signatures.take(scope, params.signedTransaction);
     if (!approval)
@@ -498,10 +519,11 @@ export function createProvider({
         4100,
         "The wallet has no unused approval for this transaction",
       );
-    const started = session.epoch();
     try {
       const client = await networks.client();
-      session.assertEpoch(started);
+      // A lock, a network change or a disconnect during the waits above
+      // ends the approval, even after it was taken.
+      assertAllowed(started, scope);
       await sendTransaction(
         client,
         parseSignedTransactionHex(params.signedTransaction),

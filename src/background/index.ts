@@ -137,7 +137,17 @@ export function startBackground() {
     void ready.then(() => session.handleAlarm(alarm.name));
   });
 
-  return { ready, store, settings, session, accounts, networks, provider };
+  return {
+    ready,
+    store,
+    settings,
+    session,
+    accounts,
+    networks,
+    connections,
+    signatures,
+    provider,
+  };
 }
 
 /** Content scripts must not read wallet storage. Not every browser supports this. */

@@ -194,6 +194,15 @@ export async function waitForApproval(
   return approval;
 }
 
+/**
+ * Click a button in the approval window, and wait until the window closes,
+ * so that the next request never finds it.
+ */
+export async function decide(approval: Page, button: string) {
+  await approval.click(button);
+  await waitFor(() => approval.isClosed(), "the approval window to close");
+}
+
 /** Wait until a dapp element has the expected text. */
 export function waitForText(page: Page, testId: string, expected: string) {
   return waitFor(
