@@ -172,3 +172,26 @@ export function isUiRequest(message: unknown): message is UiRequest {
     (message as { type?: unknown }).type === REQUEST_TYPE
   );
 }
+
+const EVENT_TYPE = "thruput-wallet/event";
+
+/**
+ * A notice from the background to open wallet pages. It carries no data:
+ * pages read the new state with `getState`.
+ */
+export interface WalletEvent {
+  type: typeof EVENT_TYPE;
+  event: "stateChanged";
+}
+
+export function createWalletEvent(): WalletEvent {
+  return { type: EVENT_TYPE, event: "stateChanged" };
+}
+
+export function isWalletEvent(message: unknown): message is WalletEvent {
+  return (
+    typeof message === "object" &&
+    message !== null &&
+    (message as { type?: unknown }).type === EVENT_TYPE
+  );
+}

@@ -1,6 +1,10 @@
 import { browser } from "wxt/browser";
 import { serializeError } from "@/shared/errors";
-import { isUiRequest, type UiResponse } from "@/shared/messages";
+import {
+  createWalletEvent,
+  isUiRequest,
+  type UiResponse,
+} from "@/shared/messages";
 import { createAccounts } from "./accounts";
 import { createHandlers } from "./handlers";
 import { createNetworks } from "./networks";
@@ -25,6 +29,13 @@ export function startBackground() {
   const route = createRouter({
     handlers: createHandlers({ accounts, networks, session, settings }),
     beforeHandle: session.touch,
+  });
+
+  // Open wallet pages read the new state, for example after auto-lock.
+  session.onLockChange(() => {
+    browser.runtime.sendMessage(createWalletEvent()).catch(() => {
+      // No wallet page is open.
+    });
   });
 
   const ready = (async () => {

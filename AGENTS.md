@@ -27,6 +27,9 @@
 - Keys, RPC and storage live only in the background. UI pages talk to it through one typed message API: add an operation to `src/shared/messages.ts` (input schema and output type), add its handler in `src/background/handlers.ts`, and call it with `callWallet` from `src/shared/wallet.ts`.
 - Background modules are factories (`createStore`, `createSession`, ...) wired in `src/background/index.ts`. Each storage key has one owner module, registered with `store.item`. A change to a stored shape needs a migration in `createStore`.
 - Async work that has an effect reads `session.epoch()` before it starts and calls `session.assertEpoch` before the effect.
+- UI lives in `src/ui/`: `App.tsx` picks onboarding, unlock or the main screens from `getState`. Read state with `useWalletState`/`useLoadedState` and change it with `useWalletAction(op)` (`src/ui/wallet.ts`). Never call RPC from the UI. Mutations use `gcTime: 0` because some results are secrets.
+- Styling is Tailwind v4 with the Stellar Thruput tokens in `src/ui/styles.css` (dark by default, light from the system setting). Use the shared components in `src/ui/components/` and Heroicons micro (16px) icons. Fonts are bundled from `@fontsource-variable`.
+- The background broadcasts a `WalletEvent` when the wallet locks or unlocks, so open pages refresh.
 - Input schemas use Valibot. Do not use Zod: its bundle contains `new Function`, which the CSP rule below forbids and Firefox's linter flags.
 - The extension CSP allows only bundled scripts. Never add `eval`, `new Function`, inline scripts, or remote code or fonts.
 - Use `@thruputchain/client` for validation, encoding, decoding, signing and outcomes. Do not copy SDK logic.

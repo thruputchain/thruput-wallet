@@ -1,3 +1,4 @@
+import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "wxt";
 
 // Extension pages may only run bundled scripts. RPC goes to HTTPS hosts, or to
@@ -14,6 +15,7 @@ export default defineConfig({
   // Explicit imports keep every dependency visible in the source.
   imports: false,
   modules: ["@wxt-dev/module-react"],
+  vite: () => ({ plugins: [tailwindcss()] }),
   targetBrowsers: ["chrome", "firefox"],
   // Firefox defaults to MV2 in WXT. Build MV3 for both browsers.
   manifestVersion: 3,
