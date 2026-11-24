@@ -102,6 +102,24 @@ describe("session", () => {
   });
 });
 
+describe("key replacement", () => {
+  it("keeps the new key when a timer update runs at the same time", async () => {
+    const { session } = await startSession();
+    await session.unlock(KEY);
+    const next = new Uint8Array(32).fill(8);
+
+    await Promise.all([
+      session.replaceKey(next),
+      session.restartTimer(),
+      session.touch(),
+    ]);
+
+    expect(session.vaultKey()).toEqual(next);
+    const restarted = await startSession();
+    expect(restarted.session.vaultKey()).toEqual(next);
+  });
+});
+
 describe("epochs", () => {
   it("stops work that started before a lock", async () => {
     const { session } = await startSession();

@@ -63,6 +63,38 @@ describe("store items", () => {
     expect(item.get()).toEqual({ count: 2 });
   });
 
+  it("commits several items in one write, or none of them", async () => {
+    const store = createStore();
+    const first = store.item("local", "first", 0);
+    const second = store.item("local", "second", 0);
+    await store.load();
+
+    await store.commit(first.write(1), second.write(2));
+    expect([first.get(), second.get()]).toEqual([1, 2]);
+    expect(await browser.storage.local.get(["first", "second"])).toEqual({
+      first: 1,
+      second: 2,
+    });
+
+    vi.spyOn(browser.storage.local, "set").mockRejectedValueOnce(
+      new Error("disk full"),
+    );
+    await expect(store.commit(first.write(3), second.write(4))).rejects.toThrow(
+      "disk full",
+    );
+    expect([first.get(), second.get()]).toEqual([1, 2]);
+  });
+
+  it("refuses a commit across storage areas", async () => {
+    const store = createStore();
+    const local = store.item("local", "a", 0);
+    const session = store.item("session", "b", 0);
+    await store.load();
+    await expect(
+      store.commit(local.write(1), session.write(1)),
+    ).rejects.toThrow();
+  });
+
   it("reads saved values after a restart", async () => {
     const first = await loadedItem({ count: 0 });
     await first.set({ count: 7 });
