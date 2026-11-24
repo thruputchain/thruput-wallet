@@ -26,7 +26,7 @@ describe(`connect (${BROWSER})`, () => {
     if (browserResult.status === "fulfilled") browser = browserResult.value;
     for (const result of [nodeResult, dappResult, browserResult])
       if (result.status === "rejected") throw result.reason;
-    wallet = await browser.open(browser.extensionUrl("popup.html?view=tab"));
+    wallet = await browser.walletPage();
 
     // Set up the wallet as a user would, through the same operations.
     const { mnemonic } = await callWallet<{ mnemonic: string }>(

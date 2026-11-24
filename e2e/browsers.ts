@@ -20,8 +20,11 @@ export interface Page {
 /** A browser with the wallet extension installed. */
 export interface WalletBrowser {
   name: "chromium" | "firefox";
-  /** A URL inside the extension, for example `popup.html`. */
-  extensionUrl(path: string): string;
+  /**
+   * The wallet tab that the extension opens on install. Tests call wallet
+   * operations from it. Firefox's WebDriver cannot open extension URLs.
+   */
+  walletPage(): Promise<Page>;
   open(url: string): Promise<Page>;
   /** Wait for a page that the extension or a site opened. */
   waitForPage(urlPart: string): Promise<Page>;
@@ -78,30 +81,33 @@ async function launchChromium(): Promise<WalletBrowser> {
     bodyText: () => page.locator("body").innerText(),
   });
 
+  async function waitForPage(urlPart: string): Promise<Page> {
+    // A new window's URL can still be blank when its page event fires, so
+    // poll the open pages instead.
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      const found = context
+        .pages()
+        .find((page) => page.url().includes(urlPart));
+      if (found) {
+        await found.waitForLoadState();
+        return wrapPage(found);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error(`No page with ${urlPart}`);
+  }
+
   return {
     name: "chromium",
-    extensionUrl: (path) => `chrome-extension://${extensionId}/${path}`,
+    walletPage: () =>
+      waitForPage(`chrome-extension://${extensionId}/popup.html`),
     async open(url) {
       const page = await context.newPage();
       await page.goto(url);
       return wrapPage(page);
     },
-    async waitForPage(urlPart) {
-      // A new window's URL can still be blank when its page event fires, so
-      // poll the open pages instead.
-      const deadline = Date.now() + 15_000;
-      while (Date.now() < deadline) {
-        const found = context
-          .pages()
-          .find((page) => page.url().includes(urlPart));
-        if (found) {
-          await found.waitForLoadState();
-          return wrapPage(found);
-        }
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      throw new Error(`No page with ${urlPart}`);
-    },
+    waitForPage,
     async close() {
       await context.close();
       rmSync(profile, { recursive: true, force: true });
@@ -170,7 +176,9 @@ async function launchFirefox(): Promise<WalletBrowser> {
 
   return {
     name: "firefox",
-    extensionUrl: (path) => `moz-extension://${FIREFOX_UUID}/${path}`,
+    walletPage() {
+      return this.waitForPage(`moz-extension://${FIREFOX_UUID}/popup.html`);
+    },
     async open(url) {
       await driver.switchTo().newWindow("tab");
       await driver.get(url);
