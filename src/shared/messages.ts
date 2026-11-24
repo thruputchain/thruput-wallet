@@ -84,6 +84,26 @@ export interface OperationOutputs {
   addNetwork: WalletState;
   removeNetwork: WalletState;
   confirmNetworkReset: WalletState;
+  getApproval: ApprovalView;
+  decideApproval: null;
+  listConnections: SiteConnection[];
+  revokeConnection: WalletState;
+}
+
+/** A request that waits for the user in the approval window. */
+export interface ApprovalView {
+  id: string;
+  kind: "connect";
+  /** The site that asks, from the browser, not from the page. */
+  origin: string;
+  networkId: string;
+}
+
+/** A site connected on the selected network. */
+export interface SiteConnection {
+  origin: string;
+  /** Connected account addresses, base58. */
+  accounts: string[];
 }
 
 /** A bounded string, so that a page cannot make the background parse huge input. */
@@ -132,6 +152,14 @@ export const operations = {
   }),
   removeNetwork: v.strictObject({ id: networkId }),
   confirmNetworkReset: v.strictObject({ id: networkId, networkHash: hash }),
+  getApproval: v.strictObject({ id: text(64) }),
+  decideApproval: v.strictObject({
+    id: text(64),
+    approve: v.boolean(),
+    accountIds: v.optional(v.pipe(v.array(accountId), v.maxLength(32))),
+  }),
+  listConnections: v.undefined(),
+  revokeConnection: v.strictObject({ origin: text(2048) }),
 } satisfies Record<keyof OperationOutputs, v.GenericSchema>;
 
 export type Operation = keyof typeof operations;
@@ -144,6 +172,8 @@ export const READ_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "previewNetwork",
   "exportMnemonic",
   "exportAccountSecret",
+  "getApproval",
+  "listConnections",
 ]);
 
 /**
@@ -152,6 +182,7 @@ export const READ_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
  */
 export const PASSIVE_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "getNetworkStatus",
+  "getApproval",
 ]);
 
 /** The input that a UI page sends for an operation. */

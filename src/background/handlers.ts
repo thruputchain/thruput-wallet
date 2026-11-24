@@ -1,13 +1,18 @@
+import { WalletError } from "@/shared/errors";
 import type { WalletState } from "@/shared/messages";
 import type { AccountsModule } from "./accounts";
+import type { ApprovalsModule } from "./approvals";
 import type { NetworksModule } from "./networks";
+import type { ProviderModule } from "./provider";
 import type { Handlers } from "./router";
 import type { SessionModule } from "./session";
 import type { SettingsModule } from "./settings";
 
 export interface HandlerDeps {
   accounts: AccountsModule;
+  approvals: ApprovalsModule;
   networks: NetworksModule;
+  provider: ProviderModule;
   session: SessionModule;
   settings: SettingsModule;
 }
@@ -15,7 +20,9 @@ export interface HandlerDeps {
 /** The background side of every UI operation. */
 export function createHandlers({
   accounts,
+  approvals,
   networks,
+  provider,
   session,
   settings,
 }: HandlerDeps): Handlers {
@@ -76,5 +83,18 @@ export function createHandlers({
     confirmNetworkReset: andState(({ id, networkHash }) =>
       networks.confirmReset(id, networkHash),
     ),
+    getApproval: async ({ id }) => approvals.view(id),
+    decideApproval: async ({ id, approve, accountIds }) => {
+      if (!approve) approvals.reject(id);
+      else {
+        if (!session.isUnlocked())
+          throw new WalletError("locked", "Unlock the wallet first");
+        approvals.approve(id, accountIds ?? []);
+      }
+      return null;
+    },
+    listConnections: async () =>
+      provider.list().map(({ origin, accounts }) => ({ origin, accounts })),
+    revokeConnection: andState(({ origin }) => provider.revoke(origin)),
   };
 }

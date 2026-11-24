@@ -4,6 +4,7 @@ import { LinkRow, Page, RowList } from "../../components/Page";
 import { useLoadedState } from "../../wallet";
 import { ResetWallet } from "../ResetWallet";
 import { AccountDetail, Accounts, AddAccount, ImportAccount } from "./Accounts";
+import { ConnectedSites } from "./ConnectedSites";
 import { AddNetwork, Networks } from "./Networks";
 import { ChangePassword, RevealPhrase, Security } from "./Security";
 
@@ -55,17 +56,7 @@ export function Settings() {
     case "reset":
       return <ResetWallet onBack={() => go({ name: "security" })} />;
     case "sites":
-      return (
-        <Page
-          title="Connected sites"
-          description="Sites that you connect to this wallet appear here."
-          onBack={menu}
-        >
-          <p className="text-sm/5 text-muted-foreground">
-            No sites are connected.
-          </p>
-        </Page>
-      );
+      return <ConnectedSites onBack={menu} />;
     case "about":
       return <About onBack={menu} />;
   }

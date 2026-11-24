@@ -6,8 +6,11 @@ import {
   type UiResponse,
 } from "@/shared/messages";
 import { createAccounts } from "./accounts";
+import { createApprovals } from "./approvals";
+import { createConnections } from "./connections";
 import { createHandlers } from "./handlers";
 import { createNetworks } from "./networks";
+import { createProvider } from "./provider";
 import { createRouter } from "./router";
 import { createSession } from "./session";
 import { createSettings } from "./settings";
@@ -33,12 +36,50 @@ export function startBackground() {
   const session = createSession({ store, settings });
   const accounts = createAccounts({ store, session });
   const networks = createNetworks({ store, session, onPinLearned: broadcast });
-  session.onLockChange(broadcast);
+  const connections = createConnections({ store });
+  const approvals = createApprovals();
+  const provider = createProvider({
+    store,
+    session,
+    accounts,
+    networks,
+    connections,
+    approvals,
+    ready: () => ready,
+  });
+
+  // Every change can change what sites see: tell open wallet pages, then
+  // send connected sites their new sessions.
+  const changed = () => {
+    broadcast();
+    provider.publish().catch(() => undefined);
+  };
+  session.onLockChange(() => {
+    if (!session.isUnlocked()) approvals.endAll("The wallet locked");
+    changed();
+  });
+  networks.onNetworkChange(() => {
+    approvals.endAll("The network changed");
+    changed();
+  });
+  networks.onNetworkEnded((networkId) => {
+    void connections.endNetwork(networkId).then(changed, changed);
+  });
+  accounts.onReset(() => {
+    void connections.clear().then(changed, changed);
+  });
 
   const route = createRouter({
-    handlers: createHandlers({ accounts, networks, session, settings }),
+    handlers: createHandlers({
+      accounts,
+      approvals,
+      networks,
+      provider,
+      session,
+      settings,
+    }),
     beforeHandle: session.touch,
-    afterChange: broadcast,
+    afterChange: changed,
   });
 
   const ready = (async () => {
@@ -49,6 +90,10 @@ export function startBackground() {
   ready.catch((error: unknown) =>
     console.error("Wallet background failed to start", error),
   );
+
+  // Pages connect when they first use the wallet. The listener must attach
+  // now, so that the port's first message is not lost.
+  browser.runtime.onConnect.addListener((port) => provider.onConnect(port));
 
   browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!isUiRequest(message)) return false;
@@ -67,7 +112,7 @@ export function startBackground() {
     void ready.then(() => session.handleAlarm(alarm.name));
   });
 
-  return { ready, store, settings, session, accounts, networks };
+  return { ready, store, settings, session, accounts, networks, provider };
 }
 
 /** Content scripts must not read wallet storage. Not every browser supports this. */
