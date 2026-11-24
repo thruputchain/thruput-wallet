@@ -88,6 +88,11 @@ export function createAccounts({
     return decryptVault(envelope(), session.vaultKey());
   }
 
+  function requireUnlocked() {
+    if (!session.isUnlocked())
+      throw new WalletError("locked", "Unlock the wallet first");
+  }
+
   function find(id: string): WalletAccount {
     const account = state.get().accounts.find((entry) => entry.id === id);
     if (!account) throw new WalletError("invalidInput", "Unknown account");
@@ -197,6 +202,7 @@ export function createAccounts({
     /** Add the next derived account. */
     addAccount: (name?: string) =>
       exclusive(async () => {
+        requireUnlocked();
         const started = session.epoch();
         checkCapacity();
         const { mnemonic } = await secrets();
@@ -217,6 +223,7 @@ export function createAccounts({
     /** Import a single key: an S seed or a base58 seed. */
     importAccount: (secret: string, name?: string) =>
       exclusive(async () => {
+        requireUnlocked();
         const started = session.epoch();
         checkCapacity();
         let seed: Uint8Array;
@@ -280,7 +287,7 @@ export function createAccounts({
 
     renameAccount: (id: string, name: string) =>
       exclusive(async () => {
-        session.vaultKey();
+        requireUnlocked();
         find(id);
         const checked = checkName(name);
         await state.update((draft) => {
@@ -291,7 +298,7 @@ export function createAccounts({
     /** Hide or show an account. A hidden account keeps its index and key. */
     setHidden: (id: string, hidden: boolean) =>
       exclusive(async () => {
-        session.vaultKey();
+        requireUnlocked();
         find(id);
         const visible = state
           .get()
@@ -310,7 +317,7 @@ export function createAccounts({
 
     select: (id: string) =>
       exclusive(async () => {
-        session.vaultKey();
+        requireUnlocked();
         if (find(id).hidden)
           throw new WalletError(
             "invalidInput",
@@ -340,6 +347,7 @@ export function createAccounts({
 
     changePassword: (current: string, next: string) =>
       exclusive(async () => {
+        requireUnlocked();
         const started = session.epoch();
         checkNewPassword(next);
         await verifyPassword(current);
