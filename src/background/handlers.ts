@@ -1,11 +1,13 @@
 import type { WalletState } from "@/shared/messages";
 import type { AccountsModule } from "./accounts";
+import type { NetworksModule } from "./networks";
 import type { Handlers } from "./router";
 import type { SessionModule } from "./session";
 import type { SettingsModule } from "./settings";
 
 export interface HandlerDeps {
   accounts: AccountsModule;
+  networks: NetworksModule;
   session: SessionModule;
   settings: SettingsModule;
 }
@@ -13,6 +15,7 @@ export interface HandlerDeps {
 /** The background side of every UI operation. */
 export function createHandlers({
   accounts,
+  networks,
   session,
   settings,
 }: HandlerDeps): Handlers {
@@ -22,6 +25,8 @@ export function createHandlers({
     autoLockMinutes: settings.get().autoLockMinutes,
     accounts: accounts.list(),
     selectedAccountId: accounts.selectedId(),
+    network: networks.selected(),
+    networks: networks.list(),
   });
 
   /** Run a change, then return the new state. */
@@ -63,5 +68,13 @@ export function createHandlers({
       accounts.changePassword(current, next),
     ),
     resetWallet: andState(() => accounts.reset()),
+    getNetworkStatus: ({ id }) => networks.status(id),
+    selectNetwork: andState(({ id }) => networks.select(id)),
+    previewNetwork: ({ rpcUrl }) => networks.preview(rpcUrl),
+    addNetwork: andState((input) => networks.add(input)),
+    removeNetwork: andState(({ id }) => networks.remove(id)),
+    confirmNetworkReset: andState(({ id, networkHash }) =>
+      networks.confirmReset(id, networkHash),
+    ),
   };
 }

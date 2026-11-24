@@ -180,6 +180,14 @@ export function createSession({
 
     epoch: () => epoch,
 
+    /**
+     * Start a new epoch without locking, for example after a network change,
+     * so that work for the old network cannot complete.
+     */
+    advanceEpoch() {
+      epoch++;
+    },
+
     /** Throws `stale` if the session changed since `started` was read. */
     assertEpoch(started: number) {
       if (started !== epoch)

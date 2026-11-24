@@ -20,6 +20,29 @@ export interface WalletAccount {
   hidden: boolean;
 }
 
+export type WalletNetworkKind = "futurenet" | "local" | "custom";
+
+/** A network the wallet can use. */
+export interface WalletNetwork {
+  id: string;
+  name: string;
+  kind: WalletNetworkKind;
+  rpcUrl: string;
+  /** Explorer base URL, with `/tx/<hash>` and `/address/<address>` pages. */
+  explorerUrl: string | null;
+  /** The pinned network hash, base58. Null until Futurenet is first used. */
+  networkHash: string | null;
+  /** Optional RPC features, such as the `airdrop` faucet. */
+  capabilities: "airdrop"[];
+}
+
+/** The result of checking a network's RPC endpoint now. */
+export type NetworkStatus =
+  | { status: "ok"; networkHash: string }
+  /** The endpoint has a new identity, usually after a reset. */
+  | { status: "changed"; networkHash: string }
+  | { status: "unreachable"; message: string };
+
 /** What a UI page needs to know about the wallet to choose a screen. */
 export interface WalletState {
   /** Whether a wallet exists. If not, the UI shows onboarding. */
@@ -29,6 +52,9 @@ export interface WalletState {
   /** All accounts, including hidden ones. Empty while locked. */
   accounts: WalletAccount[];
   selectedAccountId: string | null;
+  /** The selected network. */
+  network: WalletNetwork;
+  networks: WalletNetwork[];
 }
 
 /** The result of each operation. */
@@ -48,6 +74,16 @@ export interface OperationOutputs {
   exportAccountSecret: { secret: string };
   changePassword: WalletState;
   resetWallet: WalletState;
+  getNetworkStatus: NetworkStatus;
+  selectNetwork: WalletState;
+  previewNetwork: {
+    rpcUrl: string;
+    networkHash: string;
+    capabilities: "airdrop"[];
+  };
+  addNetwork: WalletState;
+  removeNetwork: WalletState;
+  confirmNetworkReset: WalletState;
 }
 
 /** A bounded string, so that a page cannot make the background parse huge input. */
@@ -55,6 +91,9 @@ const text = (max: number) => v.pipe(v.string(), v.maxLength(max));
 const password = text(1024);
 const accountId = text(64);
 const accountName = text(64);
+const networkId = text(64);
+const url = text(2048);
+const hash = text(64);
 
 /**
  * Every operation that UI pages can ask the background to do, with the schema
@@ -82,6 +121,17 @@ export const operations = {
   exportAccountSecret: v.strictObject({ id: accountId, password }),
   changePassword: v.strictObject({ current: password, next: password }),
   resetWallet: v.strictObject({ confirm: v.literal(true) }),
+  getNetworkStatus: v.strictObject({ id: v.optional(networkId) }),
+  selectNetwork: v.strictObject({ id: networkId }),
+  previewNetwork: v.strictObject({ rpcUrl: url }),
+  addNetwork: v.strictObject({
+    name: text(64),
+    rpcUrl: url,
+    explorerUrl: v.optional(url),
+    networkHash: hash,
+  }),
+  removeNetwork: v.strictObject({ id: networkId }),
+  confirmNetworkReset: v.strictObject({ id: networkId, networkHash: hash }),
 } satisfies Record<keyof OperationOutputs, v.GenericSchema>;
 
 export type Operation = keyof typeof operations;

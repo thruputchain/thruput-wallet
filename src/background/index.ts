@@ -3,6 +3,7 @@ import { serializeError } from "@/shared/errors";
 import { isUiRequest, type UiResponse } from "@/shared/messages";
 import { createAccounts } from "./accounts";
 import { createHandlers } from "./handlers";
+import { createNetworks } from "./networks";
 import { createRouter } from "./router";
 import { createSession } from "./session";
 import { createSettings } from "./settings";
@@ -20,8 +21,9 @@ export function startBackground() {
   const settings = createSettings(store);
   const session = createSession({ store, settings });
   const accounts = createAccounts({ store, session });
+  const networks = createNetworks({ store, session });
   const route = createRouter({
-    handlers: createHandlers({ accounts, session, settings }),
+    handlers: createHandlers({ accounts, networks, session, settings }),
     beforeHandle: session.touch,
   });
 
@@ -51,7 +53,7 @@ export function startBackground() {
     void ready.then(() => session.handleAlarm(alarm.name));
   });
 
-  return { ready, store, settings, session, accounts };
+  return { ready, store, settings, session, accounts, networks };
 }
 
 /** Content scripts must not read wallet storage. Not every browser supports this. */

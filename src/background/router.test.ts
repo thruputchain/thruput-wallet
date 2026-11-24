@@ -18,6 +18,16 @@ const state: WalletState = {
   autoLockMinutes: 15,
   accounts: [],
   selectedAccountId: null,
+  network: {
+    id: "futurenet",
+    name: "Futurenet",
+    kind: "futurenet",
+    rpcUrl: "https://rpc.thruput.network",
+    explorerUrl: null,
+    networkHash: null,
+    capabilities: [],
+  },
+  networks: [],
 };
 
 function setup(overrides: Partial<Handlers> = {}) {
