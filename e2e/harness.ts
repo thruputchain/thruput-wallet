@@ -1,7 +1,7 @@
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { extname, join, normalize } from "node:path";
+import { extname, join, normalize, sep } from "node:path";
 import type { Page } from "./browsers";
 
 const TYPES: Record<string, string> = {
@@ -19,7 +19,7 @@ export async function serveDapp(): Promise<{ url: string; close(): void }> {
     const path = new URL(request.url ?? "/", "http://localhost").pathname;
     const file = normalize(join(root, path === "/" ? "index.html" : path));
     if (
-      !file.startsWith(root) ||
+      !file.startsWith(root + sep) ||
       !existsSync(file) ||
       !statSync(file).isFile()
     ) {
@@ -40,7 +40,14 @@ export async function serveDapp(): Promise<{ url: string; close(): void }> {
 export async function waitFor<T>(
   check: () => Promise<T>,
   what: string,
-  timeoutMs = 20_000,
+  {
+    timeoutMs = 20_000,
+    context,
+  }: {
+    timeoutMs?: number;
+    /** Extra detail for the failure message, such as the page's text. */
+    context?: () => Promise<string>;
+  } = {},
 ): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last: unknown;
@@ -54,7 +61,10 @@ export async function waitFor<T>(
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
-  throw new Error(`Timed out waiting for ${what}; last: ${String(last)}`);
+  const detail = context ? await context().catch(String) : "";
+  throw new Error(
+    `Timed out waiting for ${what}; last: ${String(last)}${detail ? `\n${detail}` : ""}`,
+  );
 }
 
 /**

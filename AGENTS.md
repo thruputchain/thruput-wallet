@@ -36,6 +36,10 @@
 - The extension CSP allows only bundled scripts. Never add `eval`, `new Function`, inline scripts, or remote code or fonts.
 - Use `@thruputchain/client` for validation, encoding, decoding, signing and outcomes. Do not copy SDK logic.
 
-## Local node
+## End-to-end tests
 
-- Use `@thruputchain/testkit` for test nodes. A plain `thruput node` allows only one node per user; never stop a node that you did not start.
+- `npm run e2e:build`, then `npm run e2e` (Chromium) or `npm run e2e:firefox`. They need the `thruput` CLI 0.47.0 on PATH with its devnode installed (`thruput toolchain install`). Set `CHROMIUM_PATH` to use a system Chromium instead of Playwright's.
+- `e2e/node.ts` starts an isolated node: its own XDG folders and a free port, so it never collides with a default `thruput node` on 9545. Do not use `@thruputchain/testkit`: the TypeScript testkit is not published.
+- `e2e/browsers.ts` drives Chromium with Playwright and Firefox with Selenium (temporary add-on, fixed extension UUID). Write flows against its `WalletBrowser` interface, so they run in both.
+- The test dapp in `e2e/dapp/` uses `@thruputchain/react`. Tests read elements by `data-testid`.
+- Never stop a `thruput node` that you did not start.

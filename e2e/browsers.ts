@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type BrowserContext, type Page as PwPage } from "playwright";
@@ -64,8 +64,15 @@ async function launchChromium(): Promise<WalletBrowser> {
   const wrapPage = (page: PwPage): Page => ({
     url: async () => page.url(),
     evaluate: (body) => page.evaluate(wrap(body)),
-    click: (text) =>
-      page.getByRole("button", { name: text, exact: true }).click(),
+    click: async (text) => {
+      try {
+        await page.getByRole("button", { name: text, exact: true }).click();
+      } catch (error) {
+        // A button that closes its own window, such as an approval, can
+        // close the page before the click finishes.
+        if (!page.isClosed()) throw error;
+      }
+    },
     text: async (testId) =>
       (await page.getByTestId(testId).textContent()) ?? "",
     bodyText: () => page.locator("body").innerText(),
@@ -80,14 +87,20 @@ async function launchChromium(): Promise<WalletBrowser> {
       return wrapPage(page);
     },
     async waitForPage(urlPart) {
-      const found =
-        context.pages().find((page) => page.url().includes(urlPart)) ??
-        (await context.waitForEvent("page", {
-          predicate: (page) => page.url().includes(urlPart),
-          timeout: 15_000,
-        }));
-      await found.waitForLoadState();
-      return wrapPage(found);
+      // A new window's URL can still be blank when its page event fires, so
+      // poll the open pages instead.
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline) {
+        const found = context
+          .pages()
+          .find((page) => page.url().includes(urlPart));
+        if (found) {
+          await found.waitForLoadState();
+          return wrapPage(found);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      throw new Error(`No page with ${urlPart}`);
     },
     async close() {
       await context.close();
@@ -112,7 +125,7 @@ async function launchFirefox(): Promise<WalletBrowser> {
     .setFirefoxOptions(options)
     .build();
   await (driver as unknown as firefox.Driver).installAddon(
-    join(ROOT, ".output/thruput-wallet-0.1.0-firefox.zip"),
+    firefoxPackage(),
     true,
   );
 
@@ -167,9 +180,13 @@ async function launchFirefox(): Promise<WalletBrowser> {
       const deadline = Date.now() + 15_000;
       while (Date.now() < deadline) {
         for (const handle of await driver.getAllWindowHandles()) {
-          await driver.switchTo().window(handle);
-          if ((await driver.getCurrentUrl()).includes(urlPart))
-            return wrapWindow(handle);
+          try {
+            await driver.switchTo().window(handle);
+            if ((await driver.getCurrentUrl()).includes(urlPart))
+              return wrapWindow(handle);
+          } catch {
+            // The window closed while we looked at it.
+          }
         }
         await new Promise((resolve) => setTimeout(resolve, 250));
       }
@@ -177,4 +194,15 @@ async function launchFirefox(): Promise<WalletBrowser> {
     },
     close: () => driver.quit(),
   };
+}
+
+/** The Firefox package that `wxt zip -b firefox` built. */
+function firefoxPackage(): string {
+  const output = join(ROOT, ".output");
+  const name = readdirSync(output).find((file) =>
+    file.endsWith("-firefox.zip"),
+  );
+  if (!name)
+    throw new Error("Build the Firefox package first: npm run e2e:build");
+  return join(output, name);
 }

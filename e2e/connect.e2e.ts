@@ -14,11 +14,18 @@ describe(`connect (${BROWSER})`, () => {
   let account: WalletAccount;
 
   beforeAll(async () => {
-    [node, dappServer, browser] = await Promise.all([
+    // Keep whatever started, so that afterAll can stop it if another start
+    // failed.
+    const [nodeResult, dappResult, browserResult] = await Promise.allSettled([
       startNode(),
       serveDapp(),
       launch(BROWSER),
     ]);
+    if (nodeResult.status === "fulfilled") node = nodeResult.value;
+    if (dappResult.status === "fulfilled") dappServer = dappResult.value;
+    if (browserResult.status === "fulfilled") browser = browserResult.value;
+    for (const result of [nodeResult, dappResult, browserResult])
+      if (result.status === "rejected") throw result.reason;
     wallet = await browser.open(browser.extensionUrl("popup.html?view=tab"));
 
     // Set up the wallet as a user would, through the same operations.
@@ -53,10 +60,12 @@ describe(`connect (${BROWSER})`, () => {
     const dapp = await browser.open(
       `${dappServer.url}?rpc=${encodeURIComponent(node.rpcUrl)}`,
     );
+    const page = { context: () => dapp.bodyText() };
     await waitFor(
       async () =>
         (await dapp.text("providers")).includes("network.thruput.wallet"),
       "the dapp to discover the wallet",
+      page,
     );
     expect(await dapp.text("status")).toBe("disconnected");
 
@@ -65,25 +74,30 @@ describe(`connect (${BROWSER})`, () => {
     await waitFor(
       async () => (await approval.bodyText()).includes("Connect to 127.0.0.1"),
       "the connect approval",
+      { context: () => approval.bodyText() },
     );
     await approval.click("Connect");
 
     await waitFor(
       async () => (await dapp.text("status")) === "connected",
       "the dapp to connect",
+      page,
     );
+    // `connected`, not `wrongNetwork`: the wallet's network matches the
+    // dapp's. The address is the wallet's account.
     expect(await dapp.text("address")).toBe(account.address);
-    // A new account holds no tokens. The read proves the dapp's client and
-    // the wallet agree on the network.
+    // A new account holds no tokens. The dapp reads it from the node.
     await waitFor(
       async () => (await dapp.text("balance")) === "0",
       "the balance read",
+      page,
     );
 
     await dapp.click("Disconnect");
     await waitFor(
       async () => (await dapp.text("status")) === "disconnected",
       "the dapp to disconnect",
+      page,
     );
     const sites = await callWallet<unknown[]>(wallet, "listConnections");
     expect(sites).toEqual([]);

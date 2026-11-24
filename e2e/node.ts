@@ -40,13 +40,26 @@ export async function startNode(): Promise<LocalNode> {
       "--data-dir",
       join(directory, "node"),
     ],
-    { env, stdio: ["ignore", "pipe", "inherit"] },
+    // Its own process group, so that a stop also reaches the devnode that
+    // the CLI starts.
+    { env, stdio: ["ignore", "pipe", "inherit"], detached: true },
   );
+  const signal = (name: NodeJS.Signals) => {
+    try {
+      process.kill(-child.pid!, name);
+    } catch {
+      // The group has already exited.
+    }
+  };
+  // If the test process dies without cleanup, take the node with it.
+  const onExit = () => signal("SIGKILL");
+  process.once("exit", onExit);
 
   const stop = async () => {
-    if (child.exitCode === null) {
-      child.kill("SIGTERM");
-      await exited(child, 10_000);
+    process.off("exit", onExit);
+    if (child.exitCode === null && child.signalCode === null) {
+      signal("SIGTERM");
+      await exited(child, 10_000, () => signal("SIGKILL"));
     }
     rmSync(directory, { recursive: true, force: true });
   };
@@ -88,10 +101,14 @@ function readRpcUrl(child: ChildProcess): Promise<string> {
   });
 }
 
-function exited(child: ChildProcess, timeoutMs: number): Promise<void> {
+function exited(
+  child: ChildProcess,
+  timeoutMs: number,
+  onTimeout: () => void,
+): Promise<void> {
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
-      child.kill("SIGKILL");
+      onTimeout();
       resolve();
     }, timeoutMs);
     child.once("exit", () => {
