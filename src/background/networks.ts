@@ -220,6 +220,34 @@ export function createNetworks({
     session.advanceEpoch();
   }
 
+  // Network edits run one at a time, and check their conditions inside the
+  // queue, so two edits never act on the same stale state.
+  let edits: Promise<unknown> = Promise.resolve();
+  function exclusive<R>(task: () => Promise<R>): Promise<R> {
+    const run = edits.then(task);
+    edits = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
+   * Run an edit for the current session. It fails with `stale` if the wallet
+   * locks or the network changes before it writes.
+   */
+  async function edit<R>(
+    task: (assertCurrent: () => void) => Promise<R>,
+  ): Promise<R> {
+    requireUnlocked();
+    const started = session.epoch();
+    return exclusive(() => {
+      const assertCurrent = () => {
+        session.assertEpoch(started);
+        requireUnlocked();
+      };
+      assertCurrent();
+      return task(assertCurrent);
+    });
+  }
+
   return {
     list,
     selected,
@@ -231,8 +259,13 @@ export function createNetworks({
     async client(): Promise<CoreThruputClient> {
       let network = selected();
       if (network.networkHash === null) {
-        await status(network);
+        // Learn the first Futurenet hash. Never connect without a pin.
+        const first = await status(network);
+        if (first.status === "unreachable")
+          throw new WalletError("unavailable", first.message);
         network = selected();
+        if (network.networkHash === null)
+          throw new WalletError("networkChanged", "The network changed");
       }
       try {
         return (await connected(network)).client;
@@ -249,7 +282,7 @@ export function createNetworks({
       }
     },
 
-    /** Check the selected network's identity now, for the status display. */
+    /** Check a network's identity now, for the status display. */
     status: (id?: string) => status(id === undefined ? selected() : find(id)),
 
     /** Called after the user confirms a reset, to end old connections. */
@@ -258,15 +291,15 @@ export function createNetworks({
       return () => resetListeners.delete(listener);
     },
 
-    async select(id: string) {
-      requireUnlocked();
-      find(id);
-      if (state.get().selectedId === id) return;
-      await state.update((draft) => {
-        draft.selectedId = id;
-      });
-      changeNetwork();
-    },
+    select: (id: string) =>
+      edit(async () => {
+        find(id);
+        if (state.get().selectedId === id) return;
+        await state.update((draft) => {
+          draft.selectedId = id;
+        });
+        changeNetwork();
+      }),
 
     async preview(rpcUrl: string) {
       requireUnlocked();
@@ -279,77 +312,84 @@ export function createNetworks({
      * Add a custom network. `networkHash` is the hash the user confirmed; the
      * wallet reads it again and adds the network only if it did not change.
      */
-    async add(input: {
+    add: (input: {
       name: string;
       rpcUrl: string;
       explorerUrl?: string | undefined;
       networkHash: string;
-    }) {
-      requireUnlocked();
-      const name = checkName(input.name);
-      const rpcUrl = checkRpcUrl(input.rpcUrl);
-      const explorerUrl =
-        input.explorerUrl === undefined || input.explorerUrl.trim() === ""
-          ? null
-          : checkHttpUrl(input.explorerUrl, "explorer URL");
-      if (state.get().custom.length >= MAX_CUSTOM_NETWORKS)
-        throw new WalletError(
-          "invalidInput",
-          `You can add at most ${MAX_CUSTOM_NETWORKS} networks`,
-        );
-      checkNotAdded(list(), rpcUrl);
-      const { networkHash, capabilities } = await probe(rpcUrl);
-      if (networkHash !== input.networkHash)
-        throw new WalletError(
-          "networkChanged",
-          "The network's identity changed while you added it. Try again.",
-        );
-      const id = crypto.randomUUID();
-      await state.update((draft) => {
-        draft.custom.push({ id, name, rpcUrl, explorerUrl, capabilities });
-        draft.pins[id] = networkHash;
-        draft.selectedId = id;
-      });
-      changeNetwork();
-    },
+    }) =>
+      edit(async (assertCurrent) => {
+        const name = checkName(input.name);
+        const rpcUrl = checkRpcUrl(input.rpcUrl);
+        const explorerUrl =
+          input.explorerUrl === undefined || input.explorerUrl.trim() === ""
+            ? null
+            : checkHttpUrl(input.explorerUrl, "explorer URL");
+        if (state.get().custom.length >= MAX_CUSTOM_NETWORKS)
+          throw new WalletError(
+            "invalidInput",
+            `You can add at most ${MAX_CUSTOM_NETWORKS} networks`,
+          );
+        checkNotAdded(list(), rpcUrl);
+        const { networkHash, capabilities } = await probe(rpcUrl);
+        if (networkHash !== input.networkHash)
+          throw new WalletError(
+            "networkChanged",
+            "The network's identity changed while you added it. Try again.",
+          );
+        assertCurrent();
+        const id = crypto.randomUUID();
+        await state.update((draft) => {
+          draft.custom.push({ id, name, rpcUrl, explorerUrl, capabilities });
+          draft.pins[id] = networkHash;
+          draft.selectedId = id;
+        });
+        changeNetwork();
+      }),
 
-    async remove(id: string) {
-      requireUnlocked();
-      if (find(id).kind !== "custom")
-        throw new WalletError("invalidInput", "Built-in networks stay");
-      const wasSelected = state.get().selectedId === id;
-      await state.update((draft) => {
-        draft.custom = draft.custom.filter((network) => network.id !== id);
-        delete draft.pins[id];
-        if (wasSelected) draft.selectedId = "futurenet";
-      });
-      forget(id);
-      if (wasSelected) changeNetwork();
-    },
+    remove: (id: string) =>
+      edit(async () => {
+        if (find(id).kind !== "custom")
+          throw new WalletError("invalidInput", "Built-in networks stay");
+        const wasSelected = state.get().selectedId === id;
+        await state.update((draft) => {
+          draft.custom = draft.custom.filter((network) => network.id !== id);
+          delete draft.pins[id];
+          if (wasSelected) draft.selectedId = "futurenet";
+        });
+        forget(id);
+        if (wasSelected) changeNetwork();
+      }),
 
     /**
      * Accept a network's new identity after a reset. `networkHash` is the hash
      * the user confirmed; the wallet reads it again first.
      */
-    async confirmReset(id: string, networkHash: string) {
-      requireUnlocked();
-      const network = find(id);
-      const current = await status(network);
-      if (current.status === "unreachable")
-        throw new WalletError("unavailable", current.message);
-      if (current.networkHash !== networkHash)
-        throw new WalletError(
-          "networkChanged",
-          "The network's identity changed again. Check it and try again.",
-        );
-      if (current.status === "ok") return;
-      await state.update((draft) => {
-        draft.pins[id] = networkHash;
-      });
-      forget(id);
-      if (state.get().selectedId === id) changeNetwork();
-      for (const listener of resetListeners) listener(id);
-    },
+    confirmReset: (id: string, networkHash: string) =>
+      edit(async (assertCurrent) => {
+        const network = find(id);
+        if (network.kind === "local")
+          throw new WalletError(
+            "invalidInput",
+            "The local node's network hash is fixed. Check that the node runs at this address.",
+          );
+        const current = await status(network);
+        if (current.status === "unreachable")
+          throw new WalletError("unavailable", current.message);
+        if (current.networkHash !== networkHash)
+          throw new WalletError(
+            "networkChanged",
+            "The network's identity changed again. Check it and try again.",
+          );
+        if (current.status === "ok") return;
+        assertCurrent();
+        await state.update((draft) => {
+          draft.pins[id] = networkHash;
+        });
+        forget(id);
+        if (state.get().selectedId === id) changeNetwork();
+        for (const listener of resetListeners) listener(id);
+      }),
   };
 }
 
@@ -387,7 +427,9 @@ function checkHttpUrl(input: string, label: string): string {
       "invalidInput",
       `The ${label} must use HTTPS, or HTTP on localhost`,
     );
-  return url.href.replace(/\/$/, "");
+  // The fragment never reaches the server. Keep the path exactly.
+  url.hash = "";
+  return url.href;
 }
 
 function checkRpcUrl(input: string): string {
@@ -395,7 +437,7 @@ function checkRpcUrl(input: string): string {
 }
 
 function checkNotAdded(networks: WalletNetwork[], rpcUrl: string) {
-  if (networks.some((network) => network.rpcUrl === rpcUrl))
+  if (networks.some((network) => new URL(network.rpcUrl).href === rpcUrl))
     throw new WalletError(
       "invalidInput",
       "A network with this RPC URL is already in the wallet",

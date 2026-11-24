@@ -120,6 +120,20 @@ describe("key replacement", () => {
   });
 });
 
+describe("network epochs", () => {
+  it("do not cancel a key replacement", async () => {
+    const { session } = await startSession();
+    await session.unlock(KEY);
+    const next = new Uint8Array(32).fill(8);
+
+    const replacing = session.replaceKey(next);
+    session.advanceEpoch();
+    await replacing;
+
+    expect(session.vaultKey()).toEqual(next);
+  });
+});
+
 describe("epochs", () => {
   it("stops work that started before a lock", async () => {
     const { session } = await startSession();

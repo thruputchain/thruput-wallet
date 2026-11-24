@@ -27,9 +27,9 @@ export interface SessionOptions {
  * The lock state and the session epoch. This module owns the `unlock` key in
  * `storage.session`.
  *
- * The epoch increases on every unlock and lock. Async work reads the epoch
- * before it starts and calls {@link assertEpoch} before it has an effect, so
- * work from an older session can never complete.
+ * The epoch increases on every unlock, lock and network change. Async work
+ * reads the epoch before it starts and calls {@link assertEpoch} before it has
+ * an effect, so work from an older session can never complete.
  */
 export function createSession({
   store,
@@ -39,7 +39,11 @@ export function createSession({
   const record = store.item<UnlockRecord | null>("session", "unlock", null);
   // This instance's view. Lock clears it at once, before storage is written.
   let active: UnlockRecord | null = null;
+  // The work epoch: every lock, unlock and network change increases it.
   let epoch = 0;
+  // Only locks and unlocks increase this one. Session-record updates check it,
+  // so that a network change cannot cancel a key or timer update.
+  let lockEpoch = 0;
   // The epoch of a lock that has not yet cleared `storage.session`, or null.
   // Activity and the lock alarm retry the write, but only while no unlock has
   // started since, so a retry can never erase a newer session.
@@ -60,21 +64,22 @@ export function createSession({
    */
   function save(
     build: () => UnlockRecord | null,
-    expected = epoch,
+    expected = lockEpoch,
   ): Promise<void> {
     const run = saves.then(async () => {
-      if (expected !== epoch) return;
+      if (expected !== lockEpoch) return;
       const next = build();
       if (next === null) return;
       try {
         await record.set(next);
       } catch (error) {
         // A failed unlock leaves storage unknown, so clear it on a later retry.
-        if (expected === epoch && active === null) clearPendingEpoch = epoch;
+        if (expected === lockEpoch && active === null)
+          clearPendingEpoch = lockEpoch;
         throw error;
       }
       // A lock during the write wins. Its own write is queued after this one.
-      if (expected !== epoch) return;
+      if (expected !== lockEpoch) return;
       active = next;
       await browser.alarms.create(LOCK_ALARM, { when: next.deadline });
     });
@@ -98,6 +103,7 @@ export function createSession({
     // Change memory first: if the write below fails, this instance stays locked.
     active = null;
     epoch++;
+    lockEpoch++;
     await clearSavedSession();
   }
 
@@ -107,16 +113,16 @@ export function createSession({
    * deadline. Activity and the alarm retry the write.
    */
   async function clearSavedSession() {
-    const started = epoch;
+    const started = lockEpoch;
     clearPendingEpoch = started;
     await record.set(null);
     if (clearPendingEpoch === started) clearPendingEpoch = null;
-    if (started === epoch) await browser.alarms.clear(LOCK_ALARM);
+    if (started === lockEpoch) await browser.alarms.clear(LOCK_ALARM);
   }
 
   /** Retry a failed lock write, if no unlock has started since that lock. */
   function retryClear(): Promise<void> | undefined {
-    return clearPendingEpoch === epoch ? clearSavedSession() : undefined;
+    return clearPendingEpoch === lockEpoch ? clearSavedSession() : undefined;
   }
 
   return {
@@ -138,7 +144,8 @@ export function createSession({
     /** Start a new session. A lock that happens first wins. */
     async unlock(vaultKey: Uint8Array) {
       const key = toBase64(vaultKey);
-      await save(() => ({ key, deadline: now() + duration() }), ++epoch);
+      epoch++;
+      await save(() => ({ key, deadline: now() + duration() }), ++lockEpoch);
     },
 
     lock,

@@ -14,7 +14,7 @@ import { createStore } from "./store";
 
 const HASH_A = "11111111111111111111111111111112";
 const HASH_B = "4uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofM";
-const CUSTOM_URL = "https://rpc.example.com";
+const CUSTOM_URL = "https://rpc.example.com/";
 
 interface Endpoint {
   networkHash: string;
@@ -159,7 +159,7 @@ describe("unreachable networks", () => {
 describe("custom networks", () => {
   it("previews, adds and selects a network with the hash the user saw", async () => {
     const { networks, session } = await start();
-    const preview = await networks.preview(`${CUSTOM_URL}/`);
+    const preview = await networks.preview("https://rpc.example.com#ignored");
     expect(preview).toEqual({
       rpcUrl: CUSTOM_URL,
       networkHash: HASH_B,
@@ -210,7 +210,10 @@ describe("custom networks", () => {
 
   it("allows plain HTTP on this computer", async () => {
     const { networks } = await start();
-    endpoints["http://localhost:9600"] = { networkHash: HASH_B, airdrop: true };
+    endpoints["http://localhost:9600/"] = {
+      networkHash: HASH_B,
+      airdrop: true,
+    };
     expect(await networks.preview("http://localhost:9600")).toMatchObject({
       capabilities: ["airdrop"],
     });
@@ -236,7 +239,7 @@ describe("custom networks", () => {
   it("allows at most 16 custom networks", async () => {
     const { networks } = await start();
     for (let i = 0; i < 16; i++) {
-      const rpcUrl = `https://rpc${i}.example.com`;
+      const rpcUrl = `https://rpc${i}.example.com/`;
       endpoints[rpcUrl] = { networkHash: HASH_B, airdrop: false };
       await networks.add({ name: `N${i}`, rpcUrl, networkHash: HASH_B });
     }
@@ -269,5 +272,84 @@ describe("selection", () => {
     await networks.select("local");
     expect(networks.selected().id).toBe("local");
     expect(session.epoch()).toBeGreaterThan(epoch);
+  });
+});
+
+describe("edits", () => {
+  it("never pins Futurenet from a connection after a failed first check", async () => {
+    const { networks } = await start();
+    endpoints[FUTURENET_RPC_URL]!.down = true;
+    await expect(networks.client()).rejects.toMatchObject({
+      code: "unavailable",
+    });
+    expect(networks.selected().networkHash).toBeNull();
+    expect(connect.mock.calls.every(([, pin]) => pin === null)).toBe(true);
+
+    endpoints[FUTURENET_RPC_URL]!.down = false;
+    await networks.client();
+    expect(networks.selected().networkHash).toBe(HASH_A);
+  });
+
+  it("keeps the selection valid when a removal and a selection overlap", async () => {
+    const { networks } = await start();
+    await networks.add({
+      name: "Private",
+      rpcUrl: CUSTOM_URL,
+      networkHash: HASH_B,
+    });
+    const { id } = networks.selected();
+    await networks.select("futurenet");
+
+    const removing = networks.remove(id);
+    const selecting = networks.select(id);
+    await removing;
+    await expect(selecting).rejects.toMatchObject({ code: "invalidInput" });
+    expect(networks.selected().id).toBe("futurenet");
+  });
+
+  it("adds a network once when two adds overlap", async () => {
+    const { networks } = await start();
+    const input = { name: "Private", rpcUrl: CUSTOM_URL, networkHash: HASH_B };
+    const results = await Promise.allSettled([
+      networks.add(input),
+      networks.add(input),
+    ]);
+    expect(results.map((result) => result.status)).toEqual([
+      "fulfilled",
+      "rejected",
+    ]);
+    expect(networks.list().filter((n) => n.kind === "custom")).toHaveLength(1);
+  });
+
+  it("drops an add when the wallet locks during it", async () => {
+    const { networks, session } = await start();
+    const adding = networks.add({
+      name: "Private",
+      rpcUrl: CUSTOM_URL,
+      networkHash: HASH_B,
+    });
+    await session.lock();
+    await expect(adding).rejects.toMatchObject({
+      code: expect.stringMatching(/^(stale|locked)$/),
+    });
+    expect(networks.list().filter((n) => n.kind === "custom")).toHaveLength(0);
+  });
+
+  it("refuses to re-pin the local node", async () => {
+    const { networks } = await start();
+    await expect(networks.confirmReset("local", HASH_B)).rejects.toMatchObject({
+      code: "invalidInput",
+    });
+  });
+
+  it("keeps RPC paths exactly, without the fragment", async () => {
+    const { networks } = await start();
+    endpoints["https://host.example.com/rpc/"] = {
+      networkHash: HASH_B,
+      airdrop: false,
+    };
+    expect(
+      (await networks.preview("https://host.example.com/rpc/#a")).rpcUrl,
+    ).toBe("https://host.example.com/rpc/");
   });
 });
