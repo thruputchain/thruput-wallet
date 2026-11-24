@@ -42,7 +42,7 @@ export async function startNode(): Promise<LocalNode> {
     ],
     // Its own process group, so that a stop also reaches the devnode that
     // the CLI starts.
-    { env, stdio: ["ignore", "pipe", "inherit"], detached: true },
+    { env, stdio: ["ignore", "pipe", "pipe"], detached: true },
   );
   const signal = (name: NodeJS.Signals) => {
     try {
@@ -88,6 +88,11 @@ function readRpcUrl(child: ChildProcess): Promise<string> {
       60_000,
     );
     const lines = createInterface({ input: child.stdout! });
+    // Keep the node's log too, for the error message; it is noisy otherwise.
+    createInterface({ input: child.stderr! }).on("line", (line) => {
+      output.push(line);
+      if (output.length > 200) output.shift();
+    });
     child.once("exit", (code) => {
       clearTimeout(timer);
       // Let the last lines arrive before the report.
@@ -101,9 +106,11 @@ function readRpcUrl(child: ChildProcess): Promise<string> {
         100,
       );
     });
+    let reported = false;
     lines.on("line", (line) => {
       output.push(line);
-      if (output.length > 1) return;
+      if (reported) return;
+      reported = true;
       try {
         const report = JSON.parse(line) as {
           ok?: boolean;
