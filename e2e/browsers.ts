@@ -125,7 +125,7 @@ async function launchFirefox(): Promise<WalletBrowser> {
   // throwaway test profile.
   process.env.MOZ_REMOTE_ALLOW_SYSTEM_ACCESS = "1";
   const options = new firefox.Options()
-    .addArguments("-headless", "-remote-allow-system-access")
+    .addArguments("-headless")
     .setPreference(
       "extensions.webextensions.uuids",
       JSON.stringify({ [GECKO_ID]: FIREFOX_UUID }),
@@ -133,6 +133,9 @@ async function launchFirefox(): Promise<WalletBrowser> {
   const driver: WebDriver = await new Builder()
     .forBrowser("firefox")
     .setFirefoxOptions(options)
+    .setFirefoxService(
+      new firefox.ServiceBuilder().addArguments("--allow-system-access"),
+    )
     .build();
   await (driver as unknown as firefox.Driver).installAddon(
     firefoxPackage(),
