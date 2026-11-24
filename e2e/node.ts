@@ -73,29 +73,47 @@ export async function startNode(): Promise<LocalNode> {
   }
 }
 
-/** The node's first JSON line reports its RPC URL. */
+/**
+ * The node's first JSON line reports its RPC URL. If the node exits first,
+ * the error includes everything it printed.
+ */
 function readRpcUrl(child: ChildProcess): Promise<string> {
   return new Promise((resolve, reject) => {
+    const output: string[] = [];
     const timer = setTimeout(
-      () => reject(new Error("The node did not start within 60 s")),
+      () =>
+        reject(
+          new Error(`The node did not start within 60 s\n${output.join("\n")}`),
+        ),
       60_000,
     );
+    const lines = createInterface({ input: child.stdout! });
     child.once("exit", (code) => {
       clearTimeout(timer);
-      reject(new Error(`The node exited with code ${code}`));
+      // Let the last lines arrive before the report.
+      setTimeout(
+        () =>
+          reject(
+            new Error(
+              `The node exited with code ${code}\n${output.join("\n")}`,
+            ),
+          ),
+        100,
+      );
     });
-    createInterface({ input: child.stdout! }).once("line", (line) => {
-      clearTimeout(timer);
+    lines.on("line", (line) => {
+      output.push(line);
+      if (output.length > 1) return;
       try {
         const report = JSON.parse(line) as {
           ok?: boolean;
           data?: { rpcUrl?: string };
         };
-        if (report.ok !== true || !report.data?.rpcUrl)
-          throw new Error(`Unexpected node report: ${line}`);
+        if (report.ok !== true || !report.data?.rpcUrl) return;
+        clearTimeout(timer);
         resolve(report.data.rpcUrl);
-      } catch (error) {
-        reject(error);
+      } catch {
+        // Not a JSON report; keep it for the error message.
       }
     });
   });
