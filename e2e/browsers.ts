@@ -120,8 +120,12 @@ const FIREFOX_UUID = "5f0f2b6e-6d5b-4c7e-9a52-1b0f8f3c2a10";
 const GECKO_ID = "wallet@thruput.network";
 
 async function launchFirefox(): Promise<WalletBrowser> {
+  // Firefox treats extension pages as privileged, and its WebDriver refuses
+  // to touch them unless system access is on. This affects only the
+  // throwaway test profile.
+  process.env.MOZ_REMOTE_ALLOW_SYSTEM_ACCESS = "1";
   const options = new firefox.Options()
-    .addArguments("-headless")
+    .addArguments("-headless", "-remote-allow-system-access")
     .setPreference(
       "extensions.webextensions.uuids",
       JSON.stringify({ [GECKO_ID]: FIREFOX_UUID }),
