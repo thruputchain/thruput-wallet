@@ -178,6 +178,7 @@ export function createAccounts({
       exclusive(async () => {
         if (vault.get() !== null)
           throw new WalletError("forbidden", "A wallet already exists");
+        const started = session.epoch();
         const mnemonic = normalizeMnemonic(phrase);
         checkNewPassword(password);
         const key = await deriveVaultKey(password, undefined, iterations);
@@ -190,12 +191,17 @@ export function createAccounts({
             selectedId: first.id,
           }),
         );
+        // A lock during creation wins: the wallet exists, but stays locked.
+        session.assertEpoch(started);
         await session.unlock(key.raw);
       }),
 
     async unlock(password: string) {
+      const started = session.epoch();
       const key = await deriveKeyForVault(password, envelope());
       await decryptVault(envelope(), key.raw);
+      // A lock while the password was being checked wins.
+      session.assertEpoch(started);
       await session.unlock(key.raw);
     },
 
@@ -205,17 +211,22 @@ export function createAccounts({
         requireUnlocked();
         const started = session.epoch();
         checkCapacity();
+        const checkedName = name === undefined ? undefined : checkName(name);
         const { mnemonic } = await secrets();
-        const { nextIndex } = state.get();
-        const account = derivedAccount(
-          mnemonic,
-          nextIndex,
-          name === undefined ? `Account ${nextIndex + 1}` : checkName(name),
+        const taken = new Set(
+          state.get().accounts.map((entry) => entry.address),
         );
+        // Skip an index whose key the user already imported, so that no two
+        // accounts share an address.
+        let index = state.get().nextIndex;
+        let account = derivedAccount(mnemonic, index, "");
+        while (taken.has(account.address))
+          account = derivedAccount(mnemonic, ++index, "");
+        account.name = checkedName ?? `Account ${index + 1}`;
         session.assertEpoch(started);
         await state.update((draft) => {
           draft.accounts.push(account);
-          draft.nextIndex = nextIndex + 1;
+          draft.nextIndex = index + 1;
           draft.selectedId = account.id;
         });
       }),
@@ -331,14 +342,20 @@ export function createAccounts({
     seedFor,
 
     async exportMnemonic(password: string): Promise<string> {
+      const started = session.epoch();
       await verifyPassword(password);
-      return (await secrets()).mnemonic;
+      const { mnemonic } = await secrets();
+      // Never return a secret after a lock.
+      session.assertEpoch(started);
+      return mnemonic;
     },
 
     async exportSecret(id: string, password: string): Promise<string> {
+      const started = session.epoch();
       await verifyPassword(password);
       const seed = await seedFor(id);
       try {
+        session.assertEpoch(started);
         return secretSeedToStrkey(seed);
       } finally {
         seed.fill(0);

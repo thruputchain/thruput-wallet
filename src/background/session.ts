@@ -47,20 +47,44 @@ export function createSession({
 
   const duration = () => settings.get().autoLockMinutes * 60_000;
 
-  async function save(next: UnlockRecord) {
-    const started = epoch;
-    try {
-      await record.set(next);
-    } catch (error) {
-      // A failed unlock leaves storage unknown, so clear it on a later retry.
-      if (started === epoch && active === null) clearPendingEpoch = epoch;
-      throw error;
-    }
-    // A lock during the write wins. Its own write is queued after this one.
-    if (started !== epoch) return;
-    active = next;
-    await browser.alarms.create(LOCK_ALARM, { when: next.deadline });
+  // Session updates run one at a time. Each one builds its record when it
+  // runs, from the latest state, so a timer update can never write back an
+  // older key.
+  let saves: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Queue a session update. `build` returns null to skip it, for example when
+   * the wallet locked first. The update is dropped if the epoch is no longer
+   * `expected` when it runs, and has no effect in memory if a lock happens
+   * during its write.
+   */
+  function save(
+    build: () => UnlockRecord | null,
+    expected = epoch,
+  ): Promise<void> {
+    const run = saves.then(async () => {
+      if (expected !== epoch) return;
+      const next = build();
+      if (next === null) return;
+      try {
+        await record.set(next);
+      } catch (error) {
+        // A failed unlock leaves storage unknown, so clear it on a later retry.
+        if (expected === epoch && active === null) clearPendingEpoch = epoch;
+        throw error;
+      }
+      // A lock during the write wins. Its own write is queued after this one.
+      if (expected !== epoch) return;
+      active = next;
+      await browser.alarms.create(LOCK_ALARM, { when: next.deadline });
+    });
+    saves = run.catch(() => undefined);
+    return run;
   }
+
+  /** The active record with a new deadline, or null when locked. */
+  const extended = () =>
+    isUnlocked() ? { ...active!, deadline: now() + duration() } : null;
 
   function isUnlocked(): boolean {
     if (active === null) return false;
@@ -111,9 +135,10 @@ export function createSession({
       return fromBase64(active!.key);
     },
 
+    /** Start a new session. A lock that happens first wins. */
     async unlock(vaultKey: Uint8Array) {
-      epoch++;
-      await save({ key: toBase64(vaultKey), deadline: now() + duration() });
+      const key = toBase64(vaultKey);
+      await save(() => ({ key, deadline: now() + duration() }), ++epoch);
     },
 
     lock,
@@ -125,24 +150,25 @@ export function createSession({
     async replaceKey(vaultKey: Uint8Array) {
       if (!isUnlocked())
         throw new WalletError("locked", "Unlock the wallet first");
-      await save({ ...active!, key: toBase64(vaultKey) });
+      const key = toBase64(vaultKey);
+      await save(() => (isUnlocked() ? { ...active!, key } : null));
     },
 
     /** Restart the auto-lock timer, for example after a settings change. */
     async restartTimer() {
-      if (isUnlocked())
-        await save({ ...active!, deadline: now() + duration() });
+      await save(extended);
     },
 
     /** Record user activity, which delays auto-lock. */
     async touch() {
       const retry = retryClear();
       if (retry) return retry;
-      if (
+      await save(() =>
         isUnlocked() &&
         active!.deadline - now() < duration() - TOUCH_INTERVAL_MS
-      )
-        await save({ ...active!, deadline: now() + duration() });
+          ? extended()
+          : null,
+      );
     },
 
     async handleAlarm(name: string) {

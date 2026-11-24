@@ -78,6 +78,17 @@ describe("create and unlock", () => {
     expect(fresh.accounts.hasVault()).toBe(false);
   });
 
+  it("stays locked when a lock happens while the password is checked", async () => {
+    const { accounts, session } = await created();
+    await session.lock();
+
+    const unlocking = accounts.unlock(PASSWORD);
+    await session.lock();
+
+    await expect(unlocking).rejects.toMatchObject({ code: "stale" });
+    expect(session.isUnlocked()).toBe(false);
+  });
+
   it("unlocks after a restart with the right password only", async () => {
     const first = await created();
     await first.session.lock();
@@ -134,6 +145,23 @@ describe("accounts", () => {
     await expect(accounts.select(second.id)).rejects.toMatchObject({
       code: "invalidInput",
     });
+  });
+
+  it("skips an index whose key was imported, so addresses stay unique", async () => {
+    const { accounts } = await created();
+    await accounts.importAccount(secretSeedToStrkey(deriveSeed(PHRASE, 1)));
+    await accounts.addAccount();
+    await accounts.addAccount();
+
+    const list = accounts.list();
+    expect(list.map((entry) => [entry.kind, entry.index ?? null])).toEqual([
+      ["derived", 0],
+      ["imported", null],
+      ["derived", 2],
+      ["derived", 3],
+    ]);
+    expect(list[2]!.name).toBe("Account 3");
+    expect(new Set(list.map((entry) => entry.address)).size).toBe(4);
   });
 
   it("renames accounts and checks names", async () => {
@@ -217,6 +245,24 @@ describe("export, password and reset", () => {
     expect(await accounts.exportSecret(id, PASSWORD)).toBe(
       "SAEWIVK3VLNEJ3WEJRZXQGDAS5NVG2BYSYDFRSH4GKVTS5RXNVED5AX7",
     );
+  });
+
+  it("returns no secret after a lock during export", async () => {
+    const { accounts, session } = await created();
+    const { id } = accounts.list()[0]!;
+
+    const phrase = accounts.exportMnemonic(PASSWORD);
+    await session.lock();
+    await expect(phrase).rejects.toMatchObject({
+      code: expect.stringMatching(/^(locked|stale)$/),
+    });
+
+    await accounts.unlock(PASSWORD);
+    const secret = accounts.exportSecret(id, PASSWORD);
+    await session.lock();
+    await expect(secret).rejects.toMatchObject({
+      code: expect.stringMatching(/^(locked|stale)$/),
+    });
   });
 
   it("changes the password and stays unlocked", async () => {
