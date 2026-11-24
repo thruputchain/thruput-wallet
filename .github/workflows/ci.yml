@@ -48,3 +48,44 @@ jobs:
           path: .output/${{ matrix.browser }}-mv3/
           if-no-files-found: error
           retention-days: 14
+
+  e2e:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox]
+    env:
+      THRUPUT_CLI_VERSION: 0.47.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+
+      # The end-to-end tests start their own local node with the Thruput CLI.
+      - name: Cache the Thruput CLI
+        id: thruput-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/thruput
+          key: thruput-cli-${{ runner.os }}-${{ runner.arch }}-${{ env.THRUPUT_CLI_VERSION }}
+      - name: Install the Thruput CLI
+        if: steps.thruput-cache.outputs.cache-hit != 'true'
+        run: cargo install "thruput@$THRUPUT_CLI_VERSION" --locked
+      - name: Install the devnode
+        run: thruput toolchain install
+
+      - name: Install Chromium
+        if: matrix.browser == 'chromium'
+        run: npx playwright install --with-deps chromium
+      - name: Check Firefox and geckodriver
+        if: matrix.browser == 'firefox'
+        run: firefox --version && geckodriver --version | head -1
+
+      - run: npm run e2e:build
+      - run: npm run e2e
+        env:
+          E2E_BROWSER: ${{ matrix.browser }}
