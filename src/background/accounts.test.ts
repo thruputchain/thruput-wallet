@@ -96,7 +96,7 @@ describe("create and unlock", () => {
     const { accounts, session } = await start();
     expect(accounts.list()).toEqual([]);
     await expect(accounts.unlock("wrong password")).rejects.toMatchObject({
-      code: "invalidInput",
+      code: "wrongPassword",
     });
     expect(session.isUnlocked()).toBe(false);
 
@@ -238,7 +238,7 @@ describe("export, password and reset", () => {
     await expect(
       accounts.exportMnemonic("wrong password"),
     ).rejects.toMatchObject({
-      code: "invalidInput",
+      code: "wrongPassword",
     });
     expect(await accounts.exportMnemonic(PASSWORD)).toBe(PHRASE);
     // SEP-0005 test 3, m/44'/148'/0'.
@@ -273,7 +273,7 @@ describe("export, password and reset", () => {
 
     await session.lock();
     await expect(accounts.unlock(PASSWORD)).rejects.toMatchObject({
-      code: "invalidInput",
+      code: "wrongPassword",
     });
     await accounts.unlock("new password");
     expect(accounts.list()).toHaveLength(2);
@@ -283,7 +283,7 @@ describe("export, password and reset", () => {
     const { accounts } = await created();
     await expect(
       accounts.changePassword("wrong password", "new password"),
-    ).rejects.toMatchObject({ code: "invalidInput" });
+    ).rejects.toMatchObject({ code: "wrongPassword" });
   });
 
   it("resets the wallet", async () => {

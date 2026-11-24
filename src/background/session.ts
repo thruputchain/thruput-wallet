@@ -48,6 +48,18 @@ export function createSession({
   // Activity and the lock alarm retry the write, but only while no unlock has
   // started since, so a retry can never erase a newer session.
   let clearPendingEpoch: number | null = null;
+  const lockListeners = new Set<() => void>();
+
+  /** Tell listeners that the wallet locked or unlocked. */
+  function lockChanged() {
+    for (const listener of lockListeners) {
+      try {
+        listener();
+      } catch (error) {
+        console.error("A lock listener failed", error);
+      }
+    }
+  }
 
   const duration = () => settings.get().autoLockMinutes * 60_000;
 
@@ -101,9 +113,11 @@ export function createSession({
 
   async function lock() {
     // Change memory first: if the write below fails, this instance stays locked.
+    const wasUnlocked = active !== null;
     active = null;
     epoch++;
     lockEpoch++;
+    if (wasUnlocked) lockChanged();
     await clearSavedSession();
   }
 
@@ -145,7 +159,9 @@ export function createSession({
     async unlock(vaultKey: Uint8Array) {
       const key = toBase64(vaultKey);
       epoch++;
-      await save(() => ({ key, deadline: now() + duration() }), ++lockEpoch);
+      const expected = ++lockEpoch;
+      await save(() => ({ key, deadline: now() + duration() }), expected);
+      if (expected === lockEpoch && active !== null) lockChanged();
     },
 
     lock,
@@ -183,6 +199,12 @@ export function createSession({
       const retry = retryClear();
       if (retry) return retry;
       if (active !== null && active.deadline <= now()) await lock();
+    },
+
+    /** Called after the wallet locks or unlocks. */
+    onLockChange(listener: () => void) {
+      lockListeners.add(listener);
+      return () => lockListeners.delete(listener);
     },
 
     epoch: () => epoch,

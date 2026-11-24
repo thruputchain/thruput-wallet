@@ -149,6 +149,43 @@ describe("queued updates across a network change", () => {
   });
 });
 
+describe("lock events", () => {
+  it("fire once for each real lock and unlock", async () => {
+    const { session } = await startSession();
+    const listener = vi.fn();
+    session.onLockChange(listener);
+
+    await session.unlock(KEY);
+    expect(listener).toHaveBeenCalledTimes(1);
+    await session.lock();
+    await session.lock();
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it("do not fire for an unlock that a lock overtook", async () => {
+    const { session } = await startSession();
+    const listener = vi.fn();
+    session.onLockChange(listener);
+
+    const unlocking = session.unlock(KEY);
+    await session.lock();
+    await unlocking;
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("keep running when one listener throws", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { session } = await startSession();
+    const after = vi.fn();
+    session.onLockChange(() => {
+      throw new Error("listener failed");
+    });
+    session.onLockChange(after);
+    await session.unlock(KEY);
+    expect(after).toHaveBeenCalledOnce();
+  });
+});
+
 describe("epochs", () => {
   it("stops work that started before a lock", async () => {
     const { session } = await startSession();

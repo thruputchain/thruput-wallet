@@ -1,6 +1,10 @@
 import { browser } from "wxt/browser";
 import { serializeError } from "@/shared/errors";
-import { isUiRequest, type UiResponse } from "@/shared/messages";
+import {
+  createWalletEvent,
+  isUiRequest,
+  type UiResponse,
+} from "@/shared/messages";
 import { createAccounts } from "./accounts";
 import { createHandlers } from "./handlers";
 import { createNetworks } from "./networks";
@@ -17,14 +21,24 @@ import { createStore } from "./store";
  * which reads storage, before it does anything.
  */
 export function startBackground() {
+  // Open wallet pages read the new state after any change: one made by
+  // another page, or by the background itself, such as auto-lock.
+  const broadcast = () => {
+    browser.runtime.sendMessage(createWalletEvent()).catch(() => {
+      // No wallet page is open.
+    });
+  };
   const store = createStore();
   const settings = createSettings(store);
   const session = createSession({ store, settings });
   const accounts = createAccounts({ store, session });
-  const networks = createNetworks({ store, session });
+  const networks = createNetworks({ store, session, onPinLearned: broadcast });
+  session.onLockChange(broadcast);
+
   const route = createRouter({
     handlers: createHandlers({ accounts, networks, session, settings }),
     beforeHandle: session.touch,
+    afterChange: broadcast,
   });
 
   const ready = (async () => {

@@ -1,0 +1,23 @@
+import { describe, expect, it } from "vitest";
+import { displayAddress, minutesLabel, shorten } from "./format";
+
+describe("format", () => {
+  it("shows an address as a Z StrKey", () => {
+    expect(displayAddress("11111111111111111111111111111111")).toMatch(
+      /^Z[A-Z2-7]{55}$/,
+    );
+  });
+
+  it("shortens long values only", () => {
+    expect(shorten("ABCDEFGHIJKLMNOP")).toBe("ABCDEF…KLMNOP");
+    expect(shorten("ABCDEFGHIJKLM")).toBe("ABCDEFGHIJKLM");
+  });
+
+  it.each([
+    [5, "5 minutes"],
+    [60, "1 hour"],
+    [240, "4 hours"],
+  ])("labels %i minutes as %s", (minutes, label) => {
+    expect(minutesLabel(minutes)).toBe(label);
+  });
+});
