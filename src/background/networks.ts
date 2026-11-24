@@ -24,6 +24,8 @@ import type { Store } from "./store";
 export const MAX_CUSTOM_NETWORKS = 16;
 const MAX_NAME_LENGTH = 32;
 const RPC_TIMEOUT_MS = 15_000;
+/** How long a cached client is trusted before its identity is read again. */
+const IDENTITY_CHECK_MS = 60_000;
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** The local node's network hash, fixed by the SDK. */
@@ -70,12 +72,15 @@ export interface NetworksOptions {
   session: SessionModule;
   /** Connect to an RPC. Tests replace this. */
   connect?: typeof connectRpc;
+  now?: () => number;
 }
 
 /** What the wallet learns from an RPC endpoint. */
 export interface RpcIdentity {
   client: CoreThruputClient;
   networkHash: string;
+  /** Read the endpoint's network hash again, base58. */
+  readNetworkHash(): Promise<string>;
 }
 
 /**
@@ -97,7 +102,12 @@ export async function connectRpc(
     }),
     transport: new HttpTransport(rpcUrl, { timeoutMs: RPC_TIMEOUT_MS }),
   });
-  return { client, networkHash: toBase58(client.network.networkHash) };
+  return {
+    client,
+    networkHash: toBase58(client.network.networkHash),
+    readNetworkHash: async () =>
+      toBase58((await client.getNetworkInfo()).networkHash),
+  };
 }
 
 /**
@@ -112,10 +122,14 @@ export function createNetworks({
   store,
   session,
   connect = connectRpc,
+  now = Date.now,
 }: NetworksOptions) {
   const state = store.item<NetworksState>("local", "networks", INITIAL);
-  const clients = new Map<string, Promise<RpcIdentity>>();
-  const resetListeners = new Set<(networkId: string) => void>();
+  const clients = new Map<
+    string,
+    { identity: Promise<RpcIdentity>; checkedAt: number }
+  >();
+  const endedListeners = new Set<(networkId: string) => void>();
 
   function list(): WalletNetwork[] {
     const { custom, pins } = state.get();
@@ -146,21 +160,53 @@ export function createNetworks({
       throw new WalletError("locked", "Unlock the wallet first");
   }
 
-  /** A client for a network, connected once and cached by network and pin. */
-  function connected(network: WalletNetwork): Promise<RpcIdentity> {
-    const key = `${network.id}:${network.networkHash ?? ""}`;
-    let pending = clients.get(key);
-    if (!pending) {
-      pending = connect(
-        network.rpcUrl,
-        network.networkHash,
-        network.capabilities,
-      );
-      clients.set(key, pending);
+  /**
+   * A client for a pinned network, cached by network and pin. The SDK checks
+   * the pin when it connects. A cached client older than a minute reads the
+   * identity again, so that a reset is noticed without a status check.
+   */
+  async function connected(network: WalletNetwork): Promise<RpcIdentity> {
+    const key = `${network.id}:${network.networkHash}`;
+    const cached = clients.get(key);
+    if (!cached) {
+      const entry = {
+        identity: connect(
+          network.rpcUrl,
+          network.networkHash,
+          network.capabilities,
+        ),
+        checkedAt: now(),
+      };
+      clients.set(key, entry);
       // A failed connection is not cached, so the next call tries again.
-      pending.catch(() => clients.delete(key));
+      entry.identity.catch(() => {
+        if (clients.get(key) === entry) clients.delete(key);
+      });
+      return entry.identity;
     }
-    return pending;
+    const identity = await cached.identity;
+    if (now() - cached.checkedAt >= IDENTITY_CHECK_MS) {
+      if ((await identity.readNetworkHash()) !== network.networkHash) {
+        forget(network.id);
+        throw new WalletError(
+          "networkChanged",
+          `${network.name} has a new network identity. Confirm it in the wallet.`,
+        );
+      }
+      cached.checkedAt = now();
+    }
+    return identity;
+  }
+
+  /** Tell listeners that work tied to a network must end. */
+  function networkEnded(id: string) {
+    for (const listener of endedListeners) {
+      try {
+        listener(id);
+      } catch (error) {
+        console.error("A network listener failed", error);
+      }
+    }
   }
 
   function forget(id: string) {
@@ -170,7 +216,8 @@ export function createNetworks({
 
   /**
    * Read the endpoint's identity now, without the cache. Learns the first
-   * Futurenet hash.
+   * Futurenet hash: this is the one network write outside the edit queue, and
+   * it never replaces a saved pin.
    */
   async function status(network: WalletNetwork): Promise<NetworkStatus> {
     let identity: RpcIdentity;
@@ -182,13 +229,15 @@ export function createNetworks({
         message: `Cannot reach ${network.name} at ${network.rpcUrl}`,
       };
     }
-    if (network.networkHash === null && network.kind === "futurenet") {
+    let pin = network.networkHash;
+    if (pin === null && network.kind === "futurenet") {
       await state.update((draft) => {
         draft.pins[network.id] ??= identity.networkHash;
       });
-      return { status: "ok", networkHash: identity.networkHash };
+      // Another call may have pinned a different hash first.
+      pin = state.get().pins[network.id] ?? null;
     }
-    if (identity.networkHash !== network.networkHash) {
+    if (identity.networkHash !== pin) {
       // Drop the cached client, so that the next use fails the pin check.
       forget(network.id);
       return { status: "changed", networkHash: identity.networkHash };
@@ -260,7 +309,12 @@ export function createNetworks({
       let network = selected();
       if (network.networkHash === null) {
         // Learn the first Futurenet hash. Never connect without a pin.
-        const first = await status(network);
+        let first: NetworkStatus;
+        try {
+          first = await status(network);
+        } catch {
+          throw new WalletError("unavailable", "Could not save the network");
+        }
         if (first.status === "unreachable")
           throw new WalletError("unavailable", first.message);
         network = selected();
@@ -270,6 +324,7 @@ export function createNetworks({
       try {
         return (await connected(network)).client;
       } catch (error) {
+        if (error instanceof WalletError) throw error;
         if (error instanceof NetworkMismatchError)
           throw new WalletError(
             "networkChanged",
@@ -285,10 +340,13 @@ export function createNetworks({
     /** Check a network's identity now, for the status display. */
     status: (id?: string) => status(id === undefined ? selected() : find(id)),
 
-    /** Called after the user confirms a reset, to end old connections. */
-    onReset(listener: (networkId: string) => void) {
-      resetListeners.add(listener);
-      return () => resetListeners.delete(listener);
+    /**
+     * Called when work tied to a network must end: after the user confirms a
+     * reset, or removes the network. Connections, approvals and tokens use it.
+     */
+    onNetworkEnded(listener: (networkId: string) => void) {
+      endedListeners.add(listener);
+      return () => endedListeners.delete(listener);
     },
 
     select: (id: string) =>
@@ -312,32 +370,44 @@ export function createNetworks({
      * Add a custom network. `networkHash` is the hash the user confirmed; the
      * wallet reads it again and adds the network only if it did not change.
      */
-    add: (input: {
+    add: async (input: {
       name: string;
       rpcUrl: string;
       explorerUrl?: string | undefined;
       networkHash: string;
-    }) =>
-      edit(async (assertCurrent) => {
-        const name = checkName(input.name);
-        const rpcUrl = checkRpcUrl(input.rpcUrl);
-        const explorerUrl =
-          input.explorerUrl === undefined || input.explorerUrl.trim() === ""
-            ? null
-            : checkHttpUrl(input.explorerUrl, "explorer URL");
+    }) => {
+      requireUnlocked();
+      const name = checkName(input.name);
+      const rpcUrl = checkRpcUrl(input.rpcUrl);
+      const explorerUrl =
+        input.explorerUrl === undefined || input.explorerUrl.trim() === ""
+          ? null
+          : checkExplorerUrl(input.explorerUrl);
+      const checkRoom = () => {
+        checkNotAdded(list(), rpcUrl);
+        checkNameFree(list(), name);
         if (state.get().custom.length >= MAX_CUSTOM_NETWORKS)
           throw new WalletError(
             "invalidInput",
             `You can add at most ${MAX_CUSTOM_NETWORKS} networks`,
           );
-        checkNotAdded(list(), rpcUrl);
-        const { networkHash, capabilities } = await probe(rpcUrl);
+      };
+      checkRoom();
+      // Probe before joining the queue, so that a slow endpoint does not hold
+      // up other network edits. The checks run again inside the queue.
+      const probing = probe(rpcUrl);
+      // The queue awaits it; this only stops an unhandled-rejection report
+      // when the edit fails before it gets there.
+      probing.catch(() => undefined);
+      return edit(async (assertCurrent) => {
+        const { networkHash, capabilities } = await probing;
         if (networkHash !== input.networkHash)
           throw new WalletError(
             "networkChanged",
             "The network's identity changed while you added it. Try again.",
           );
         assertCurrent();
+        checkRoom();
         const id = crypto.randomUUID();
         await state.update((draft) => {
           draft.custom.push({ id, name, rpcUrl, explorerUrl, capabilities });
@@ -345,7 +415,8 @@ export function createNetworks({
           draft.selectedId = id;
         });
         changeNetwork();
-      }),
+      });
+    },
 
     remove: (id: string) =>
       edit(async () => {
@@ -359,6 +430,7 @@ export function createNetworks({
         });
         forget(id);
         if (wasSelected) changeNetwork();
+        networkEnded(id);
       }),
 
     /**
@@ -388,7 +460,7 @@ export function createNetworks({
         });
         forget(id);
         if (state.get().selectedId === id) changeNetwork();
-        for (const listener of resetListeners) listener(id);
+        networkEnded(id);
       }),
   };
 }
@@ -434,6 +506,22 @@ function checkHttpUrl(input: string, label: string): string {
 
 function checkRpcUrl(input: string): string {
   return checkHttpUrl(input, "RPC URL");
+}
+
+/** Explorer links append `/tx/<hash>`, so a query string would break them. */
+function checkExplorerUrl(input: string): string {
+  const url = new URL(checkHttpUrl(input, "explorer URL"));
+  url.search = "";
+  return url.href;
+}
+
+function checkNameFree(networks: WalletNetwork[], name: string) {
+  const lower = name.toLowerCase();
+  if (networks.some((network) => network.name.toLowerCase() === lower))
+    throw new WalletError(
+      "invalidInput",
+      "A network with this name is already in the wallet",
+    );
 }
 
 function checkNotAdded(networks: WalletNetwork[], rpcUrl: string) {

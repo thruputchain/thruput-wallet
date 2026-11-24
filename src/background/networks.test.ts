@@ -6,6 +6,7 @@ import {
   type NetworkInfo,
 } from "@thruputchain/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { browser } from "wxt/browser";
 import { fakeBrowser } from "wxt/testing/fake-browser";
 import { createNetworks, type RpcIdentity } from "./networks";
 import { createSession } from "./session";
@@ -23,35 +24,41 @@ interface Endpoint {
 }
 
 let endpoints: Record<string, Endpoint>;
+let time = 0;
 
 /** A fake RPC: the SDK's pin check and capability check, without HTTP. */
-const connect = vi.fn(
-  async (
-    rpcUrl: string,
-    pin: string | null,
-    capabilities: readonly string[],
-  ): Promise<RpcIdentity> => {
-    const endpoint = endpoints[rpcUrl];
-    if (!endpoint || endpoint.down) throw new Error("fetch failed");
-    if (capabilities.includes("airdrop") && !endpoint.airdrop)
-      throw new Error("missing capability");
-    if (pin !== null && pin !== endpoint.networkHash)
-      throw new NetworkMismatchError(
-        { capabilities: [] } as Cluster,
-        {
-          networkHash: new Uint8Array(32),
-        } as unknown as NetworkInfo,
-      );
-    return {
-      client: { rpcUrl } as unknown as CoreThruputClient,
-      networkHash: endpoint.networkHash,
-    };
-  },
-);
+async function connectFake(
+  rpcUrl: string,
+  pin: string | null,
+  capabilities: readonly string[],
+): Promise<RpcIdentity> {
+  const endpoint = endpoints[rpcUrl];
+  if (!endpoint || endpoint.down) throw new Error("fetch failed");
+  if (capabilities.includes("airdrop") && !endpoint.airdrop)
+    throw new Error("missing capability");
+  if (pin !== null && pin !== endpoint.networkHash)
+    throw new NetworkMismatchError(
+      { capabilities: [] } as Cluster,
+      {
+        networkHash: new Uint8Array(32),
+      } as unknown as NetworkInfo,
+    );
+  return {
+    client: { rpcUrl } as unknown as CoreThruputClient,
+    networkHash: endpoint.networkHash,
+    readNetworkHash: async () => {
+      if (endpoint.down) throw new Error("fetch failed");
+      return endpoint.networkHash;
+    },
+  };
+}
+const connect = vi.fn(connectFake);
 
 beforeEach(() => {
+  vi.restoreAllMocks();
   fakeBrowser.reset();
   connect.mockClear();
+  time = 1_000_000;
   endpoints = {
     [FUTURENET_RPC_URL]: { networkHash: HASH_A, airdrop: true },
     [CUSTOM_URL]: { networkHash: HASH_B, airdrop: false },
@@ -62,7 +69,12 @@ async function start({ unlocked = true } = {}) {
   const store = createStore();
   const settings = createSettings(store);
   const session = createSession({ store, settings });
-  const networks = createNetworks({ store, session, connect });
+  const networks = createNetworks({
+    store,
+    session,
+    connect,
+    now: () => time,
+  });
   await store.load();
   await session.restore();
   if (unlocked) await session.unlock(new Uint8Array(32));
@@ -120,7 +132,7 @@ describe("resets", () => {
     });
 
     const listener = vi.fn();
-    networks.onReset(listener);
+    networks.onNetworkEnded(listener);
     const epoch = session.epoch();
     await expect(
       networks.confirmReset("futurenet", HASH_A),
@@ -243,7 +255,7 @@ describe("custom networks", () => {
       endpoints[rpcUrl] = { networkHash: HASH_B, airdrop: false };
       await networks.add({ name: `N${i}`, rpcUrl, networkHash: HASH_B });
     }
-    endpoints["https://more.example.com"] = {
+    endpoints["https://more.example.com/"] = {
       networkHash: HASH_B,
       airdrop: false,
     };
@@ -307,6 +319,37 @@ describe("edits", () => {
     expect(networks.selected().id).toBe("futurenet");
   });
 
+  it("refuses the same RPC URL twice", async () => {
+    const { networks } = await start();
+    const input = { name: "Private", rpcUrl: CUSTOM_URL, networkHash: HASH_B };
+    await networks.add(input);
+    await networks.select("futurenet");
+    await expect(
+      networks.add({ ...input, name: "Other" }),
+    ).rejects.toMatchObject({ code: "invalidInput" });
+    await expect(networks.preview(CUSTOM_URL)).rejects.toMatchObject({
+      code: "invalidInput",
+    });
+  });
+
+  it("refuses a name that is already used, in any case", async () => {
+    const { networks } = await start();
+    await expect(
+      networks.add({
+        name: "futurenet",
+        rpcUrl: CUSTOM_URL,
+        networkHash: HASH_B,
+      }),
+    ).rejects.toMatchObject({ code: "invalidInput" });
+    await expect(
+      networks.add({
+        name: "x".repeat(33),
+        rpcUrl: CUSTOM_URL,
+        networkHash: HASH_B,
+      }),
+    ).rejects.toMatchObject({ code: "invalidInput" });
+  });
+
   it("adds a network once when two adds overlap", async () => {
     const { networks } = await start();
     const input = { name: "Private", rpcUrl: CUSTOM_URL, networkHash: HASH_B };
@@ -321,14 +364,24 @@ describe("edits", () => {
     expect(networks.list().filter((n) => n.kind === "custom")).toHaveLength(1);
   });
 
-  it("drops an add when the wallet locks during it", async () => {
+  it("drops an add when the wallet locks while the RPC is probed", async () => {
     const { networks, session } = await start();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    connect.mockImplementationOnce(async (...args) => {
+      await gate;
+      return connectFake(...args);
+    });
+
     const adding = networks.add({
       name: "Private",
       rpcUrl: CUSTOM_URL,
       networkHash: HASH_B,
     });
+    await Promise.resolve();
     await session.lock();
+    release();
+
     await expect(adding).rejects.toMatchObject({
       code: expect.stringMatching(/^(stale|locked)$/),
     });
@@ -351,5 +404,137 @@ describe("edits", () => {
     expect(
       (await networks.preview("https://host.example.com/rpc/#a")).rpcUrl,
     ).toBe("https://host.example.com/rpc/");
+  });
+});
+
+describe("robustness", () => {
+  it("notices a reset on a cached client after a minute", async () => {
+    const { networks } = await start();
+    await networks.client();
+    endpoints[FUTURENET_RPC_URL]!.networkHash = HASH_B;
+
+    await expect(networks.client()).resolves.toBeDefined();
+    time += 60_000;
+    await expect(networks.client()).rejects.toMatchObject({
+      code: "networkChanged",
+    });
+  });
+
+  it("does not let a failed old connection evict a newer client", async () => {
+    const { networks } = await start();
+    await networks.client();
+    const calls = connect.mock.calls.length;
+    await networks.select("local");
+    endpoints["http://127.0.0.1:9545"] = {
+      networkHash: "11111111111111111111111111111111",
+      airdrop: true,
+    };
+    let fail!: (error: Error) => void;
+    connect.mockImplementationOnce(
+      () => new Promise((_resolve, reject) => (fail = reject)),
+    );
+    const first = networks.client();
+    await networks.select("futurenet");
+    await networks.select("local");
+    // The pending connection is still cached: the same promise is reused.
+    const second = networks.client();
+    fail(new Error("fetch failed"));
+    await expect(first).rejects.toMatchObject({ code: "unavailable" });
+    await expect(second).rejects.toMatchObject({ code: "unavailable" });
+    await expect(networks.client()).resolves.toBeDefined();
+    expect(connect.mock.calls.length).toBe(calls + 2);
+  });
+
+  it("keeps state and the epoch when a selection cannot be saved", async () => {
+    const { networks, session } = await start();
+    const epoch = session.epoch();
+    vi.spyOn(browser.storage.local, "set").mockRejectedValueOnce(
+      new Error("disk full"),
+    );
+    await expect(networks.select("local")).rejects.toThrow("disk full");
+    expect(networks.selected().id).toBe("futurenet");
+    expect(session.epoch()).toBe(epoch);
+  });
+
+  it("finishes a confirmed reset when a listener throws", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { networks } = await start();
+    await networks.client();
+    endpoints[FUTURENET_RPC_URL]!.networkHash = HASH_B;
+    const after = vi.fn();
+    networks.onNetworkEnded(() => {
+      throw new Error("listener failed");
+    });
+    networks.onNetworkEnded(after);
+
+    await networks.confirmReset("futurenet", HASH_B);
+    expect(networks.selected().networkHash).toBe(HASH_B);
+    expect(after).toHaveBeenCalledWith("futurenet");
+  });
+
+  it("keeps the epoch when a network that is not selected resets", async () => {
+    const { networks, session } = await start();
+    await networks.add({
+      name: "Private",
+      rpcUrl: CUSTOM_URL,
+      networkHash: HASH_B,
+    });
+    const { id } = networks.selected();
+    await networks.select("futurenet");
+    endpoints[CUSTOM_URL]!.networkHash = HASH_A;
+    const listener = vi.fn();
+    networks.onNetworkEnded(listener);
+
+    const epoch = session.epoch();
+    await networks.confirmReset(id, HASH_A);
+    expect(session.epoch()).toBe(epoch);
+    expect(listener).toHaveBeenCalledWith(id);
+  });
+
+  it("writes nothing when a confirmed network has not changed", async () => {
+    const { networks } = await start();
+    await networks.client();
+    const listener = vi.fn();
+    networks.onNetworkEnded(listener);
+    const set = vi.spyOn(browser.storage.local, "set");
+
+    await networks.confirmReset("futurenet", HASH_A);
+    expect(set).not.toHaveBeenCalled();
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("tells listeners when a network is removed", async () => {
+    const { networks } = await start();
+    await networks.add({
+      name: "Private",
+      rpcUrl: CUSTOM_URL,
+      networkHash: HASH_B,
+    });
+    const { id } = networks.selected();
+    const listener = vi.fn();
+    networks.onNetworkEnded(listener);
+    await networks.remove(id);
+    expect(listener).toHaveBeenCalledWith(id);
+  });
+
+  it("checks explorer URLs and drops their query", async () => {
+    const { networks } = await start();
+    await expect(
+      networks.add({
+        name: "Private",
+        rpcUrl: CUSTOM_URL,
+        networkHash: HASH_B,
+        explorerUrl: "javascript:alert(1)",
+      }),
+    ).rejects.toMatchObject({ code: "invalidInput" });
+    await networks.add({
+      name: "Private",
+      rpcUrl: CUSTOM_URL,
+      networkHash: HASH_B,
+      explorerUrl: "https://explorer.example.com/?network=x#top",
+    });
+    expect(networks.selected().explorerUrl).toBe(
+      "https://explorer.example.com/",
+    );
   });
 });
