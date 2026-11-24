@@ -174,32 +174,32 @@ async function launchFirefox(): Promise<WalletBrowser> {
     };
   };
 
+  async function waitForPage(urlPart: string): Promise<Page> {
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      for (const handle of await driver.getAllWindowHandles()) {
+        try {
+          await driver.switchTo().window(handle);
+          if ((await driver.getCurrentUrl()).includes(urlPart))
+            return wrapWindow(handle);
+        } catch {
+          // The window closed while we looked at it.
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    throw new Error(`No page with ${urlPart}`);
+  }
+
   return {
     name: "firefox",
-    walletPage() {
-      return this.waitForPage(`moz-extension://${FIREFOX_UUID}/popup.html`);
-    },
+    walletPage: () => waitForPage(`moz-extension://${FIREFOX_UUID}/popup.html`),
     async open(url) {
       await driver.switchTo().newWindow("tab");
       await driver.get(url);
       return wrapWindow(await driver.getWindowHandle());
     },
-    async waitForPage(urlPart) {
-      const deadline = Date.now() + 15_000;
-      while (Date.now() < deadline) {
-        for (const handle of await driver.getAllWindowHandles()) {
-          try {
-            await driver.switchTo().window(handle);
-            if ((await driver.getCurrentUrl()).includes(urlPart))
-              return wrapWindow(handle);
-          } catch {
-            // The window closed while we looked at it.
-          }
-        }
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-      throw new Error(`No page with ${urlPart}`);
-    },
+    waitForPage,
     close: () => driver.quit(),
   };
 }
