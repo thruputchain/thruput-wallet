@@ -4,6 +4,7 @@ import {
   APPROVAL_TIMEOUT_MS,
   createApprovals,
   MAX_APPROVALS,
+  REJECTION_COOLDOWN_MS,
 } from "./approvals";
 
 const request = (origin = "https://app.example", documentId = "doc-1") => ({
@@ -23,8 +24,10 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
+let time = 0;
 function setup() {
-  return createApprovals({ openWindow, closeWindow });
+  time = 1_000_000;
+  return createApprovals({ openWindow, closeWindow, now: () => time });
 }
 
 /** The approval ID from the URL of the last window opened. */
@@ -115,5 +118,36 @@ describe("approvals", () => {
     await expect(approvals.requestConnect(request())).rejects.toMatchObject({
       code: 4001,
     });
+  });
+
+  it("stops a site from reopening the window after two rejections", async () => {
+    const approvals = setup();
+    for (let i = 0; i < 2; i++) {
+      const decision = approvals.requestConnect(request());
+      await vi.waitFor(() => expect(openWindow).toHaveBeenCalledTimes(i + 1));
+      approvals.reject(lastId());
+      await expect(decision).rejects.toMatchObject({ code: 4001 });
+    }
+    await expect(approvals.requestConnect(request())).rejects.toMatchObject({
+      code: 4001,
+    });
+    expect(openWindow).toHaveBeenCalledTimes(2);
+
+    time += REJECTION_COOLDOWN_MS;
+    void approvals.requestConnect(request()).catch(() => {});
+    await vi.waitFor(() => expect(openWindow).toHaveBeenCalledTimes(3));
+  });
+
+  it("closes a window that opens after its request ended", async () => {
+    let open!: (id: number) => void;
+    openWindow.mockImplementationOnce(
+      () => new Promise<number>((resolve) => (open = resolve)),
+    );
+    const approvals = setup();
+    const decision = approvals.requestConnect(request());
+    approvals.endDocument("doc-1");
+    open(42);
+    await expect(decision).rejects.toMatchObject({ code: 4001 });
+    await vi.waitFor(() => expect(closeWindow).toHaveBeenCalledWith(42));
   });
 });

@@ -1,9 +1,9 @@
 import {
+  parseWalletProviderError,
   registerWalletProvider,
   WalletProviderError,
   type ProviderRequest,
   type WalletProvider,
-  type WalletProviderErrorCode,
   type WalletSession,
 } from "@thruputchain/client/provider";
 import { defineContentScript } from "wxt/utils/define-content-script";
@@ -52,13 +52,7 @@ export default defineContentScript({
       const request = pending.get(data.id);
       if (!request) return;
       pending.delete(data.id);
-      if (data.error)
-        request.reject(
-          new WalletProviderError(
-            data.error.code as WalletProviderErrorCode,
-            data.error.message,
-          ),
-        );
+      if (data.error) request.reject(readError(data.error));
       else request.resolve(data.result);
     });
 
@@ -72,13 +66,19 @@ export default defineContentScript({
           );
         return new Promise((resolve, reject) => {
           const id = crypto.randomUUID();
-          pending.set(id, { resolve, reject });
           const message: PageRequestMessage = {
             channel: PAGE_CHANNEL,
             id,
             request,
           };
-          window.postMessage(message, location.origin);
+          try {
+            window.postMessage(message, location.origin);
+          } catch {
+            // The request holds a value that cannot be cloned, such as a function.
+            reject(new WalletProviderError(-32602, "Invalid wallet request"));
+            return;
+          }
+          pending.set(id, { resolve, reject });
         });
       },
       on(event: "change", listener: (session: WalletSession) => void) {
@@ -93,3 +93,12 @@ export default defineContentScript({
     registerWalletProvider(provider);
   },
 });
+
+/** Rebuild a provider error from the bridge, keeping its code and message. */
+function readError(error: unknown): WalletProviderError {
+  try {
+    return parseWalletProviderError(error);
+  } catch {
+    return new WalletProviderError(-32603, "The wallet failed");
+  }
+}

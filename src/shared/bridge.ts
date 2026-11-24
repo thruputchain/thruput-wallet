@@ -1,4 +1,8 @@
-import type { WalletSession } from "@thruputchain/client/provider";
+import {
+  parseProviderRequest,
+  type ProviderRequest,
+  type WalletSession,
+} from "@thruputchain/client/provider";
 
 /**
  * The provider bridge has three hops:
@@ -73,4 +77,36 @@ const ID = /^[0-9a-f-]{36}$/;
 /** A request ID or document ID: a UUID. */
 export function isBridgeId(value: unknown): value is string {
   return typeof value === "string" && ID.test(value);
+}
+
+/**
+ * Read a page message for the content script. Returns null for anything that
+ * is not a wallet request, an error for a bad request, or the checked request.
+ * The background checks the request again.
+ */
+export function readPageRequest(
+  data: unknown,
+):
+  | null
+  | { id: string; error: ProviderErrorData }
+  | { id: string; request: ProviderRequest } {
+  const message = data as Partial<PageRequestMessage> | null;
+  if (message?.channel !== PAGE_CHANNEL || !isBridgeId(message.id)) return null;
+  const { id } = message;
+  try {
+    const json = JSON.stringify(message.request);
+    if (json === undefined || json.length > MAX_REQUEST_CHARS)
+      return { id, error: { code: -32602, message: "Invalid wallet request" } };
+    return { id, request: parseProviderRequest(message.request) };
+  } catch (error) {
+    const code = (error as { code?: unknown })?.code;
+    return {
+      id,
+      error: {
+        code: typeof code === "number" ? code : -32602,
+        message:
+          error instanceof Error ? error.message : "Invalid wallet request",
+      },
+    };
+  }
 }

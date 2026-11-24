@@ -1,4 +1,3 @@
-import { parseProviderRequest } from "@thruputchain/client/provider";
 import { browser, type Browser } from "wxt/browser";
 import { defineContentScript } from "wxt/utils/define-content-script";
 import {
@@ -6,9 +5,8 @@ import {
   CONTENT_CHANNEL,
   isBridgeId,
   MAX_PENDING_REQUESTS,
-  MAX_REQUEST_CHARS,
-  PAGE_CHANNEL,
   PORT_NAME,
+  readPageRequest,
   type ChangeMessage,
   type ContentMessage,
   type PortReply,
@@ -30,6 +28,8 @@ export default defineContentScript({
     const documentId = crypto.randomUUID();
     const pending = new Set<string>();
     let port: Browser.runtime.Port | undefined;
+    // Whether this page has used the wallet.
+    let used = false;
 
     const post = (message: ContentMessage) =>
       window.postMessage(message, location.origin);
@@ -38,6 +38,7 @@ export default defineContentScript({
 
     function connect(): Browser.runtime.Port {
       if (port) return port;
+      used = true;
       const next = browser.runtime.connect({ name: PORT_NAME });
       next.postMessage({ type: "hello", documentId } satisfies PortRequest);
       next.onMessage.addListener((reply: PortReply) => {
@@ -58,38 +59,31 @@ export default defineContentScript({
 
     window.addEventListener("message", (event: MessageEvent<unknown>) => {
       if (event.source !== window || event.origin !== location.origin) return;
-      const data = event.data as Partial<{
-        channel: string;
-        id: unknown;
-        request: unknown;
-      }> | null;
-      if (data?.channel !== PAGE_CHANNEL || !isBridgeId(data.id)) return;
-      const id = data.id;
-      if (pending.has(id)) return;
+      const read = readPageRequest(event.data);
+      if (!read || pending.has(read.id)) return;
+      if ("error" in read) return fail(read.id, read.error);
       if (pending.size >= MAX_PENDING_REQUESTS)
-        return fail(id, {
+        return fail(read.id, {
           code: -32002,
           message: "Too many pending wallet requests",
         });
-      let request: unknown;
-      try {
-        if (JSON.stringify(data.request).length > MAX_REQUEST_CHARS)
-          throw new RangeError("Request too large");
-        request = parseProviderRequest(data.request);
-      } catch (error) {
-        return fail(id, toErrorData(error));
-      }
-      pending.add(id);
+      pending.add(read.id);
       try {
         connect().postMessage({
           type: "request",
-          id,
-          request,
+          id: read.id,
+          request: read.request,
         } satisfies PortRequest);
       } catch {
-        pending.delete(id);
-        fail(id, { code: 4900, message: "The wallet is not available" });
+        pending.delete(read.id);
+        fail(read.id, { code: 4900, message: "The wallet is not available" });
       }
+    });
+
+    // A page restored from the back-forward cache lost its port. Connect
+    // again if it used the wallet, so that it gets session changes.
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted && used && !port) connect();
     });
 
     browser.runtime.onMessage.addListener(
@@ -106,11 +100,3 @@ export default defineContentScript({
     );
   },
 });
-
-function toErrorData(error: unknown): ProviderErrorData {
-  const code = (error as { code?: unknown })?.code;
-  return {
-    code: typeof code === "number" ? code : -32602,
-    message: error instanceof Error ? error.message : "Invalid wallet request",
-  };
-}

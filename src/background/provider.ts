@@ -36,6 +36,9 @@ interface KnownDocument {
   lastSession: string | null;
 }
 
+/** Signing arrives with GH-723. Until then, batches are not offered. */
+const SIGNING_SUPPORTED = false;
+
 /** Documents are kept in `storage.session`, at most this many. */
 const MAX_DOCUMENTS = 256;
 
@@ -50,7 +53,12 @@ export interface ProviderOptions {
   ready?: () => Promise<void>;
   /** Send a session change to a tab. Tests replace this. */
   sendChange?: (tabId: number, message: ChangeMessage) => Promise<unknown>;
+  /** How long to wait for a tab to take a change. */
+  changeTimeoutMs?: number;
 }
+
+/** A frozen or slow tab must not hold up changes for every other site. */
+const CHANGE_TIMEOUT_MS = 2_000;
 
 /**
  * The wallet side of the provider contract 2.0.0. This module owns the
@@ -69,6 +77,7 @@ export function createProvider({
   ready: loaded = () => Promise.resolve(),
   sendChange = (tabId, message) =>
     browser.tabs.sendMessage(tabId, message, { frameId: 0 }),
+  changeTimeoutMs = CHANGE_TIMEOUT_MS,
 }: ProviderOptions) {
   const documents = store.item<KnownDocument[]>("session", "documents", []);
 
@@ -111,15 +120,48 @@ export function createProvider({
     };
   }
 
-  // Publications run one at a time, so that changes arrive in order.
+  // Publications, and session reads that record what a page has seen, run
+  // one at a time, so that a page never gets an older session after a newer.
   let publications: Promise<unknown> = Promise.resolve();
+  function inOrder<R>(task: () => Promise<R>): Promise<R> {
+    const run = publications.then(task);
+    publications = run.catch(() => undefined);
+    return run;
+  }
+
+  /** Deliver a change. True if delivered, false if the page is gone. */
+  async function deliver(
+    document: KnownDocument,
+    next: WalletSession,
+  ): Promise<boolean | "timeout"> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), changeTimeoutMs);
+    });
+    try {
+      const result = await Promise.race([
+        sendChange(document.tabId, {
+          type: CHANGE_MESSAGE,
+          documentId: document.documentId,
+          session: next,
+        }).then(
+          (reply) => reply === true,
+          () => false,
+        ),
+        timeout,
+      ]);
+      return result;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   /**
    * Send each known document its session if it changed. Waits until each
    * content script has passed the change to its page.
    */
   function publish(): Promise<void> {
-    const run = publications.then(async () => {
+    return inOrder(async () => {
       const known = documents.get();
       if (known.length === 0) return;
       let hash: string;
@@ -138,13 +180,10 @@ export function createProvider({
           };
           const json = JSON.stringify(next);
           if (json === document.lastSession) return;
-          const delivered = await sendChange(document.tabId, {
-            type: CHANGE_MESSAGE,
-            documentId: document.documentId,
-            session: next,
-          }).catch(() => false);
+          const delivered = await deliver(document, next);
           if (delivered === true) sent.set(document.documentId, json);
-          else stale.add(document.documentId);
+          // A slow tab keeps its entry, and gets the change next time.
+          else if (delivered === false) stale.add(document.documentId);
         }),
       );
       if (stale.size === 0 && sent.size === 0) return;
@@ -157,8 +196,6 @@ export function createProvider({
           })),
       );
     });
-    publications = run.catch(() => undefined);
-    return run;
   }
 
   async function remember(document: Omit<KnownDocument, "lastSession">) {
@@ -170,12 +207,6 @@ export function createProvider({
         -MAX_DOCUMENTS,
       );
     });
-  }
-
-  async function forget(documentId: string) {
-    await documents.update((draft) =>
-      draft.filter((entry) => entry.documentId !== documentId),
-    );
   }
 
   /** Record the session a document has just seen in a reply. */
@@ -195,11 +226,12 @@ export function createProvider({
     documentId: string,
   ): Promise<unknown> {
     switch (request.method) {
-      case "getSession": {
-        const current = await sessionFor(origin);
-        await markSeen(documentId, current);
-        return current;
-      }
+      case "getSession":
+        return inOrder(async () => {
+          const current = await sessionFor(origin);
+          await markSeen(documentId, current);
+          return current;
+        });
 
       case "connect": {
         const network = networks.selected();
@@ -212,8 +244,10 @@ export function createProvider({
           throw new WalletProviderError(4100, "The wallet locked");
         if (networks.selected().id !== network.id)
           throw new WalletProviderError(4901, "The network changed");
+        // From here on, a lock or a network change fails the request.
+        const started = session.epoch();
         const list = accounts.list();
-        const addresses = chosen.map((id) => {
+        const addresses = [...new Set(chosen)].map((id) => {
           const account = list.find((entry) => entry.id === id);
           if (!account || account.hidden)
             throw new WalletProviderError(4100, "Unknown account");
@@ -224,6 +258,11 @@ export function createProvider({
         await connections.grant(network.id, origin, addresses);
         // The change reaches every page of this site before the reply.
         await publish();
+        if (started !== session.epoch())
+          throw new WalletProviderError(
+            session.isUnlocked() ? 4901 : 4100,
+            session.isUnlocked() ? "The network changed" : "The wallet locked",
+          );
         return sessionFor(origin);
       }
 
@@ -242,10 +281,11 @@ export function createProvider({
             4100,
             "This account is not connected to this site",
           );
+        // Batches need signing, which comes in a later version.
         const capabilities: WalletCapabilities = {
           account,
           networkHash: requested,
-          atomicBatch: { maxCalls: MAX_BATCH_CALLS },
+          atomicBatch: SIGNING_SUPPORTED ? { maxCalls: MAX_BATCH_CALLS } : null,
         };
         return capabilities;
       }
@@ -308,11 +348,12 @@ export function createProvider({
         );
     });
 
+    // A closed port ends the document's approvals. The document stays in the
+    // registry: the port also closes when the page enters the back-forward
+    // cache or the background idles. Publication drops documents that are
+    // really gone.
     port.onDisconnect.addListener(() => {
-      if (documentId === undefined) return;
-      const ended = documentId;
-      approvals.endDocument(ended);
-      void ready.then(() => forget(ended)).catch(() => undefined);
+      if (documentId !== undefined) approvals.endDocument(documentId);
     });
   }
 

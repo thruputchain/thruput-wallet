@@ -7,6 +7,11 @@ import type { ApprovalView } from "@/shared/messages";
 export const APPROVAL_TIMEOUT_MS = 2 * 60_000;
 /** At most this many approvals wait at once, and one for each site. */
 export const MAX_APPROVALS = 8;
+/**
+ * A site whose requests the user turned down twice within this time cannot
+ * open the window again until it passes, so it cannot reopen it in a loop.
+ */
+export const REJECTION_COOLDOWN_MS = 60_000;
 
 interface Pending extends ApprovalView {
   documentId: string;
@@ -17,6 +22,7 @@ interface Pending extends ApprovalView {
 }
 
 export interface ApprovalsOptions {
+  now?: () => number;
   /** Open the approval window. Tests replace this. */
   openWindow?: (url: string) => Promise<number | undefined>;
   closeWindow?: (windowId: number) => Promise<void>;
@@ -45,8 +51,25 @@ async function closePopup(windowId: number) {
 export function createApprovals({
   openWindow = openPopup,
   closeWindow = closePopup,
+  now = Date.now,
 }: ApprovalsOptions = {}) {
   const pending = new Map<string, Pending>();
+  /** For each site, when the user last turned down its requests. */
+  const declined = new Map<string, number[]>();
+
+  function recordDecline(origin: string) {
+    const recent = (declined.get(origin) ?? []).filter(
+      (time) => now() - time < REJECTION_COOLDOWN_MS,
+    );
+    declined.set(origin, [...recent, now()].slice(-2));
+  }
+
+  function coolingDown(origin: string): boolean {
+    const recent = (declined.get(origin) ?? []).filter(
+      (time) => now() - time < REJECTION_COOLDOWN_MS,
+    );
+    return recent.length >= 2;
+  }
 
   function finish(id: string): Pending | undefined {
     const approval = pending.get(id);
@@ -60,15 +83,18 @@ export function createApprovals({
     return approval;
   }
 
-  function reject(id: string, message: string) {
-    finish(id)?.reject(new WalletProviderError(4001, message));
+  function reject(id: string, message: string, byUser = false) {
+    const approval = finish(id);
+    if (!approval) return;
+    if (byUser) recordDecline(approval.origin);
+    approval.reject(new WalletProviderError(4001, message));
   }
 
   if (browser.windows?.onRemoved)
     browser.windows.onRemoved.addListener((windowId) => {
       for (const approval of pending.values())
         if (approval.windowId === windowId)
-          reject(approval.id, "The user closed the approval window");
+          reject(approval.id, "The user closed the approval window", true);
     });
 
   return {
@@ -81,6 +107,11 @@ export function createApprovals({
       documentId: string;
       networkId: string;
     }): Promise<string[]> {
+      if (coolingDown(request.origin))
+        throw new WalletProviderError(
+          4001,
+          "The user turned down this site's recent requests. Try again later.",
+        );
       if (pending.size >= MAX_APPROVALS)
         throw new WalletProviderError(-32002, "Too many wallet requests wait");
       for (const approval of pending.values())
@@ -132,7 +163,7 @@ export function createApprovals({
       approval.resolve(accountIds);
     },
 
-    reject: (id: string) => reject(id, "The user rejected the request"),
+    reject: (id: string) => reject(id, "The user rejected the request", true),
 
     /** End every approval of a document, after it goes away. */
     endDocument(documentId: string) {

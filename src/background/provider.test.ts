@@ -65,6 +65,7 @@ async function start() {
     connections,
     approvals,
     sendChange,
+    changeTimeoutMs: 50,
   });
   await store.load();
   await accounts.create(PHRASE, "correct horse");
@@ -266,7 +267,8 @@ describe("provider", () => {
     expect(parseWalletCapabilities(ok.result)).toEqual({
       account: first!.address,
       networkHash: HASH,
-      atomicBatch: { maxCalls: 16 },
+      // Batches need signing, which is not available yet.
+      atomicBatch: null,
     });
     const notConnected = await page.request({
       method: "getCapabilities",
@@ -326,5 +328,55 @@ describe("provider", () => {
     await setup.provider.publish();
     await setup.provider.publish();
     expect(setup.sendChange).toHaveBeenCalledOnce();
+  });
+
+  it("fails a connect when the wallet locks between approval and reply", async () => {
+    const setup = await start();
+    const page = openPort(setup.provider, setup.events);
+    const grant = setup.connections.grant;
+    vi.spyOn(setup.connections, "grant").mockImplementation(async (...args) => {
+      await grant(...args);
+      await setup.session.lock();
+    });
+    const replying = page.request({ method: "connect" });
+    await vi.waitFor(() => expect(setup.opened).toHaveLength(1));
+    setup.approvals.approve(setup.opened[0]!, [setup.accounts.list()[0]!.id]);
+    expect((await replying).error).toMatchObject({ code: 4100 });
+  });
+
+  it("connects each chosen account once", async () => {
+    const setup = await start();
+    const page = openPort(setup.provider, setup.events);
+    const replying = page.request({ method: "connect" });
+    await vi.waitFor(() => expect(setup.opened).toHaveLength(1));
+    const { id } = setup.accounts.list()[0]!;
+    setup.approvals.approve(setup.opened[0]!, [id, id]);
+    expect(parseWalletSession((await replying).result).accounts).toHaveLength(
+      1,
+    );
+  });
+
+  it("refuses unknown and hidden accounts in an approval", async () => {
+    const setup = await start();
+    const page = openPort(setup.provider, setup.events);
+    const replying = page.request({ method: "connect" });
+    await vi.waitFor(() => expect(setup.opened).toHaveLength(1));
+    setup.approvals.approve(setup.opened[0]!, ["not-an-account"]);
+    expect((await replying).error).toMatchObject({ code: 4100 });
+    expect(setup.connections.list("futurenet")).toEqual([]);
+  });
+
+  it("keeps a page that is slow to take a change, and sends it again later", async () => {
+    const setup = await start();
+    const page = openPort(setup.provider, setup.events);
+    await page.request({ method: "getSession" });
+    setup.sendChange.mockImplementationOnce(() => new Promise(() => {}));
+
+    await setup.connections.grant("futurenet", ORIGIN, [
+      setup.accounts.list()[0]!.address,
+    ]);
+    await setup.provider.publish();
+    await setup.provider.publish();
+    expect(setup.sendChange).toHaveBeenCalledTimes(2);
   });
 });
