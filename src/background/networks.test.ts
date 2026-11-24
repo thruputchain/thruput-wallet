@@ -21,6 +21,8 @@ interface Endpoint {
   networkHash: string;
   airdrop: boolean;
   down?: boolean;
+  /** Delays `readNetworkHash` until it resolves, to order a race. */
+  readGate?: Promise<void>;
 }
 
 let endpoints: Record<string, Endpoint>;
@@ -47,6 +49,7 @@ async function connectFake(
     client: { rpcUrl } as unknown as CoreThruputClient,
     networkHash: endpoint.networkHash,
     readNetworkHash: async () => {
+      if (endpoint.readGate) await endpoint.readGate;
       if (endpoint.down) throw new Error("fetch failed");
       return endpoint.networkHash;
     },
@@ -418,6 +421,26 @@ describe("robustness", () => {
     await expect(networks.client()).rejects.toMatchObject({
       code: "networkChanged",
     });
+  });
+
+  it("does not let an old identity check evict a client for a newer pin", async () => {
+    const { networks } = await start();
+    await networks.client();
+    time += 60_000;
+    const endpoint = endpoints[FUTURENET_RPC_URL]!;
+    endpoint.networkHash = HASH_B;
+    // The old client's check answers only after the reset and a new client.
+    let release!: () => void;
+    endpoint.readGate = new Promise((resolve) => (release = resolve));
+    const stale = networks.client();
+    await networks.confirmReset("futurenet", HASH_B);
+    await networks.client();
+    release();
+    await expect(stale).rejects.toMatchObject({ code: "networkChanged" });
+
+    const calls = connect.mock.calls.length;
+    await networks.client();
+    expect(connect.mock.calls.length).toBe(calls);
   });
 
   it("does not let a failed old connection evict a newer client", async () => {

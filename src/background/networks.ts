@@ -187,7 +187,9 @@ export function createNetworks({
     const identity = await cached.identity;
     if (now() - cached.checkedAt >= IDENTITY_CHECK_MS) {
       if ((await identity.readNetworkHash()) !== network.networkHash) {
-        forget(network.id);
+        // Drop only this entry, and only if it is still the cached one: a
+        // newer client for a newer pin may have replaced it meanwhile.
+        if (clients.get(key) === cached) clients.delete(key);
         throw new WalletError(
           "networkChanged",
           `${network.name} has a new network identity. Confirm it in the wallet.`,
