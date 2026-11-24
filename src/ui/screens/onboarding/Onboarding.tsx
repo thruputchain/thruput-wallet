@@ -1,4 +1,5 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { browser } from "wxt/browser";
 import { callWallet } from "@/shared/wallet";
 import { Button } from "../../components/Button";
 import {
@@ -19,19 +20,58 @@ type Step =
   | { name: "restore" }
   | { name: "password"; mnemonic: string; back: Step };
 
-/** Create a new wallet, or restore one from a recovery phrase. */
-export function Onboarding() {
-  const [step, setStep] = useState<Step>({ name: "welcome" });
+type Start = "create" | "restore";
+
+/**
+ * Create a new wallet, or restore one from a recovery phrase.
+ *
+ * A popup closes as soon as it loses focus, for example when the user reaches
+ * for paper or a password manager, and the phrase on screen would be lost.
+ * So the popup only starts onboarding, and the steps run in a tab.
+ */
+export function Onboarding({ inTab }: { inTab: boolean }) {
+  // A tab opened from the popup starts at the step the user chose there.
+  const requested = inTab
+    ? new URLSearchParams(location.search).get("start")
+    : null;
+  const [step, setStep] = useState<Step>(() =>
+    requested === "restore" ? { name: "restore" } : { name: "welcome" },
+  );
+
+  const [startError, setStartError] = useState<string>();
+
+  function createPhrase(): Promise<void> {
+    return callWallet("generateMnemonic").then(({ mnemonic }) =>
+      setStep({ name: "show", mnemonic }),
+    );
+  }
+
+  useEffect(() => {
+    if (requested === "create")
+      createPhrase().catch((cause: unknown) =>
+        setStartError(errorMessage(cause)),
+      );
+    // Run once, for the URL the tab opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function start(choice: Start) {
+    if (!inTab) {
+      await browser.tabs.create({
+        url: browser.runtime.getURL(`/popup.html?view=tab&start=${choice}`),
+      });
+      window.close();
+    } else if (choice === "restore") setStep({ name: "restore" });
+    else await createPhrase();
+  }
 
   switch (step.name) {
     case "welcome":
       return (
         <Welcome
-          onCreate={async () => {
-            const { mnemonic } = await callWallet("generateMnemonic");
-            setStep({ name: "show", mnemonic });
-          }}
-          onRestore={() => setStep({ name: "restore" })}
+          error={startError}
+          onCreate={() => start("create")}
+          onRestore={() => start("restore")}
         />
       );
     case "show":
@@ -72,11 +112,13 @@ export function Onboarding() {
 }
 
 function Welcome({
+  error: initialError,
   onCreate,
   onRestore,
 }: {
+  error: string | undefined;
   onCreate: () => Promise<void>;
-  onRestore: () => void;
+  onRestore: () => Promise<void>;
 }) {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -115,9 +157,13 @@ function Welcome({
         >
           Create a new wallet
         </Button>
-        <Button onClick={onRestore}>Restore from a recovery phrase</Button>
+        <Button onClick={() => void onRestore()}>
+          Restore from a recovery phrase
+        </Button>
       </div>
-      {error && <Notice tone="error">{error}</Notice>}
+      {(error ?? initialError) && (
+        <Notice tone="error">{error ?? initialError}</Notice>
+      )}
     </section>
   );
 }

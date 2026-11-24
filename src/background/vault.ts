@@ -130,7 +130,7 @@ export async function decryptVault(
       ),
     );
   } catch {
-    throw new WalletError("invalidInput", "Wrong password");
+    throw new WalletError("wrongPassword", "Wrong password");
   }
   try {
     return parseSecrets(JSON.parse(new TextDecoder().decode(plaintext)));

@@ -5,26 +5,32 @@ import { Button, IconButton } from "./Button";
 
 /** Copy text, and report success for a moment. */
 export function useCopy() {
-  const [copied, setCopied] = useState(false);
+  const [result, setResult] = useState<"copied" | "failed">();
   useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
+    if (!result) return;
+    const timer = setTimeout(() => setResult(undefined), 1500);
     return () => clearTimeout(timer);
-  }, [copied]);
+  }, [result]);
   return {
-    copied,
-    copy: async (text: string) => {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-    },
+    result,
+    copy: (text: string) =>
+      navigator.clipboard.writeText(text).then(
+        () => setResult("copied"),
+        () => setResult("failed"),
+      ),
   };
 }
 
 export function CopyButton({ text, label }: { text: string; label: string }) {
-  const { copied, copy } = useCopy();
+  const { result, copy } = useCopy();
+  const status =
+    result === "copied" ? "Copied" : result === "failed" ? "Copy failed" : "";
   return (
-    <IconButton label={copied ? "Copied" : label} onClick={() => copy(text)}>
-      {copied ? (
+    <IconButton label={status || label} onClick={() => void copy(text)}>
+      <span className="sr-only" role="status">
+        {status}
+      </span>
+      {result === "copied" ? (
         <CheckIcon className="size-4 fill-success" />
       ) : (
         <Square2StackIcon className="size-4 fill-current" />

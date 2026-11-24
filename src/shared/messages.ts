@@ -136,6 +136,24 @@ export const operations = {
 
 export type Operation = keyof typeof operations;
 
+/** Operations that change nothing. Every other operation can change the state. */
+export const READ_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
+  "getState",
+  "getNetworkStatus",
+  "generateMnemonic",
+  "previewNetwork",
+  "exportMnemonic",
+  "exportAccountSecret",
+]);
+
+/**
+ * Operations that do not count as user activity, because pages call them on
+ * a timer. They never delay auto-lock.
+ */
+export const PASSIVE_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
+  "getNetworkStatus",
+]);
+
 /** The input that a UI page sends for an operation. */
 export type OperationInput<O extends Operation> = v.InferInput<
   (typeof operations)[O]

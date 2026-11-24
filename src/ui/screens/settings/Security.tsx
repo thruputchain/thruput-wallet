@@ -1,17 +1,17 @@
 import { useState } from "react";
 import { AUTO_LOCK_MINUTES } from "@/shared/messages";
 import { Button } from "../../components/Button";
+import { minutesLabel } from "../../format";
 import { PasswordField, Select } from "../../components/Field";
 import { Notice } from "../../components/Notice";
 import { LinkRow, Page, RowList } from "../../components/Page";
-import { errorMessage, useLoadedState, useWalletAction } from "../../wallet";
+import {
+  errorMessage,
+  splitPasswordError,
+  useLoadedState,
+  useWalletAction,
+} from "../../wallet";
 import type { Navigate } from "./Settings";
-
-function minutesLabel(minutes: number) {
-  return minutes < 60
-    ? `${minutes} minutes`
-    : `${minutes / 60} ${minutes === 60 ? "hour" : "hours"}`;
-}
 
 export function Security({ go, onBack }: { go: Navigate; onBack: () => void }) {
   const state = useLoadedState();
@@ -61,6 +61,7 @@ export function RevealPhrase({ onBack }: { onBack: () => void }) {
   const reveal = useWalletAction("exportMnemonic");
   const [password, setPassword] = useState("");
   const words = reveal.data?.mnemonic.split(" ");
+  const error = splitPasswordError(reveal.error);
 
   return (
     <Page
@@ -91,7 +92,7 @@ export function RevealPhrase({ onBack }: { onBack: () => void }) {
           className="grid gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            reveal.mutate({ password });
+            reveal.mutate({ password }, { onSuccess: () => setPassword("") });
           }}
         >
           <PasswordField
@@ -104,8 +105,9 @@ export function RevealPhrase({ onBack }: { onBack: () => void }) {
               setPassword(event.target.value);
               reveal.reset();
             }}
-            error={reveal.error ? errorMessage(reveal.error) : undefined}
+            error={error.field}
           />
+          {error.notice && <Notice tone="error">{error.notice}</Notice>}
           <Button
             type="submit"
             variant="primary"
@@ -127,6 +129,7 @@ export function ChangePassword({ onBack }: { onBack: () => void }) {
   const [touched, setTouched] = useState(false);
   const tooShort = next.length < 8;
   const mismatch = next !== repeat;
+  const error = splitPasswordError(change.error);
 
   if (change.isSuccess)
     return (
@@ -159,7 +162,7 @@ export function ChangePassword({ onBack }: { onBack: () => void }) {
             setCurrent(event.target.value);
             change.reset();
           }}
-          error={change.error ? errorMessage(change.error) : undefined}
+          error={error.field}
         />
         <PasswordField
           label="New password"
@@ -180,6 +183,7 @@ export function ChangePassword({ onBack }: { onBack: () => void }) {
             touched && mismatch ? "The passwords do not match." : undefined
           }
         />
+        {error.notice && <Notice tone="error">{error.notice}</Notice>}
         <Button type="submit" variant="primary" disabled={change.isPending}>
           {change.isPending ? "Changing password…" : "Change password"}
         </Button>

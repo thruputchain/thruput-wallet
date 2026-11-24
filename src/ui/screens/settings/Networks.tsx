@@ -17,6 +17,7 @@ export function Networks({ go, onBack }: { go: Navigate; onBack: () => void }) {
   const state = useLoadedState();
   const select = useWalletAction("selectNetwork");
   const remove = useWalletAction("removeNetwork");
+  const [removing, setRemoving] = useState<string>();
   const error = select.error ?? remove.error;
 
   return (
@@ -59,16 +60,30 @@ export function Networks({ go, onBack }: { go: Navigate; onBack: () => void }) {
                     Use this network
                   </Button>
                 )}
-                {network.kind === "custom" && (
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    disabled={remove.isPending}
-                    onClick={() => remove.mutate({ id: network.id })}
-                  >
-                    Remove
-                  </Button>
-                )}
+                {network.kind === "custom" &&
+                  (removing === network.id ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        disabled={remove.isPending}
+                        onClick={() => remove.mutate({ id: network.id })}
+                      >
+                        Remove {network.name}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setRemoving(undefined)}
+                      >
+                        Cancel
+                      </Button>
+                    </>
+                  ) : (
+                    <Button size="sm" onClick={() => setRemoving(network.id)}>
+                      Remove
+                    </Button>
+                  ))}
               </div>
             </li>
           );
@@ -91,9 +106,10 @@ export function AddNetwork({ onDone }: { onDone: () => void }) {
   const [explorerUrl, setExplorerUrl] = useState("");
   const checked = preview.data;
 
-  function edit(update: () => void) {
+  /** Change a field. Only a new RPC URL needs a new identity check. */
+  function edit(update: () => void, rpcChanged = false) {
     update();
-    preview.reset();
+    if (rpcChanged) preview.reset();
     add.reset();
   }
 
@@ -135,14 +151,14 @@ export function AddNetwork({ onDone }: { onDone: () => void }) {
           autoCapitalize="none"
           placeholder="https://"
           value={rpcUrl}
-          onChange={(event) => edit(() => setRpcUrl(event.target.value))}
+          onChange={(event) => edit(() => setRpcUrl(event.target.value), true)}
           hint="Use HTTPS. Plain HTTP works only for localhost."
           error={preview.error ? errorMessage(preview.error) : undefined}
         />
         <div>
           <Button
             size="sm"
-            onClick={() => edit(() => setRpcUrl("http://127.0.0.1:9545"))}
+            onClick={() => edit(() => setRpcUrl("http://127.0.0.1:9545"), true)}
           >
             Use a local node
           </Button>

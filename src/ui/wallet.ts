@@ -88,6 +88,20 @@ function isWalletState(value: unknown): value is WalletState {
   );
 }
 
+/**
+ * Split an error for a password form: a wrong password belongs under the
+ * password field; anything else belongs in a notice.
+ */
+export function splitPasswordError(error: unknown): {
+  field?: string;
+  notice?: string;
+} {
+  if (!error) return {};
+  if (error instanceof WalletError && error.code === "wrongPassword")
+    return { field: error.message };
+  return { notice: errorMessage(error) };
+}
+
 /** A message for an error, safe to show. */
 export function errorMessage(error: unknown): string {
   if (error instanceof WalletError) return error.message;

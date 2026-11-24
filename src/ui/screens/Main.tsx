@@ -6,7 +6,7 @@ import {
   LockClosedIcon,
 } from "@heroicons/react/16/solid";
 import { useQuery } from "@tanstack/react-query";
-import { useState, type ComponentType, type SVGProps } from "react";
+import { useId, useState, type ComponentType, type SVGProps } from "react";
 import { browser } from "wxt/browser";
 import type { WalletNetwork } from "@/shared/messages";
 import { callWallet } from "@/shared/wallet";
@@ -72,6 +72,7 @@ function Header({ inTab }: { inTab: boolean }) {
   const lock = useWalletAction("lock");
   const visible = state.accounts.filter((account) => !account.hidden);
   const error = selectAccount.error ?? selectNetwork.error ?? lock.error;
+  const busy = selectAccount.isPending || selectNetwork.isPending;
 
   return (
     <header className="sticky top-0 z-10 grid gap-2 border-b border-line bg-background p-3">
@@ -81,6 +82,7 @@ function Header({ inTab }: { inTab: boolean }) {
           name="account"
           hideLabel
           className="flex-1"
+          disabled={busy}
           value={state.selectedAccountId ?? ""}
           onChange={(event) => selectAccount.mutate({ id: event.target.value })}
         >
@@ -95,6 +97,7 @@ function Header({ inTab }: { inTab: boolean }) {
           name="network"
           hideLabel
           className="w-32 shrink-0"
+          disabled={busy}
           value={state.network.id}
           onChange={(event) => selectNetwork.mutate({ id: event.target.value })}
         >
@@ -107,16 +110,21 @@ function Header({ inTab }: { inTab: boolean }) {
         {!inTab && (
           <IconButton
             label="Open in a tab"
-            onClick={() =>
-              void browser.tabs.create({
+            onClick={async () => {
+              await browser.tabs.create({
                 url: browser.runtime.getURL("/popup.html?view=tab"),
-              })
-            }
+              });
+              window.close();
+            }}
           >
             <ArrowsPointingOutIcon className="size-4 fill-current" />
           </IconButton>
         )}
-        <IconButton label="Lock the wallet" onClick={() => lock.mutate()}>
+        <IconButton
+          label="Lock the wallet"
+          disabled={lock.isPending}
+          onClick={() => lock.mutate()}
+        >
           <LockClosedIcon className="size-4 fill-current" />
         </IconButton>
       </div>
@@ -135,10 +143,27 @@ function NetworkStatusNotice() {
   });
   const confirm = useWalletAction("confirmNetworkReset");
 
+  if (status.isError)
+    return (
+      <Notice tone="warning">
+        Could not check {network.name}: {errorMessage(status.error)}
+      </Notice>
+    );
   if (status.data?.status === "unreachable")
-    return <Notice tone="warning">{status.data.message}.</Notice>;
+    return <Notice tone="warning">{status.data.message}</Notice>;
   if (status.data?.status !== "changed") return null;
   const networkHash = status.data.networkHash;
+  if (network.kind === "local")
+    return (
+      <Notice tone="warning">
+        <p>
+          The node at {network.rpcUrl} is not a standard local Thruput node.
+          Check that the right node runs at this address, or add it as a custom
+          network.
+        </p>
+        <NetworkHash network={network} next={networkHash} />
+      </Notice>
+    );
   return (
     <Notice tone="warning">
       <p>
@@ -147,17 +172,15 @@ function NetworkStatusNotice() {
       </p>
       <NetworkHash network={network} next={networkHash} />
       {confirm.error && <p>{errorMessage(confirm.error)}</p>}
-      {network.kind !== "local" && (
-        <div>
-          <Button
-            size="sm"
-            disabled={confirm.isPending}
-            onClick={() => confirm.mutate({ id: network.id, networkHash })}
-          >
-            Use the new network
-          </Button>
-        </div>
-      )}
+      <div>
+        <Button
+          size="sm"
+          disabled={confirm.isPending}
+          onClick={() => confirm.mutate({ id: network.id, networkHash })}
+        >
+          Use the new network
+        </Button>
+      </div>
     </Notice>
   );
 }
@@ -184,16 +207,17 @@ function NetworkHash({
 }
 
 function Home() {
+  const titleId = useId();
   const state = useLoadedState();
   const account = state.accounts.find(
     (entry) => entry.id === state.selectedAccountId,
   );
   if (!account) return null;
   return (
-    <section className="grid gap-4" aria-labelledby="account-title">
+    <section className="grid gap-4" aria-labelledby={titleId}>
       <div className="grid gap-1">
         <h1
-          id="account-title"
+          id={titleId}
           className="text-lg font-semibold text-balance text-foreground"
         >
           {account.name}
@@ -208,10 +232,11 @@ function Home() {
 }
 
 function Activity() {
+  const titleId = useId();
   return (
-    <section className="grid gap-4" aria-labelledby="activity-title">
+    <section className="grid gap-4" aria-labelledby={titleId}>
       <h1
-        id="activity-title"
+        id={titleId}
         className="text-lg font-semibold text-balance text-foreground"
       >
         Activity

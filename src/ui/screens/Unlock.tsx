@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Button } from "../components/Button";
 import { PasswordField } from "../components/Field";
-import { errorMessage, useWalletAction } from "../wallet";
+import { Notice } from "../components/Notice";
+import { splitPasswordError, useWalletAction } from "../wallet";
 import { ResetWallet } from "./ResetWallet";
 
 export function Unlock() {
@@ -10,6 +11,7 @@ export function Unlock() {
   const [forgot, setForgot] = useState(false);
 
   if (forgot) return <ResetWallet onBack={() => setForgot(false)} />;
+  const error = splitPasswordError(unlock.error);
 
   return (
     <section className="grid gap-8 pt-8" aria-labelledby="unlock-title">
@@ -41,8 +43,9 @@ export function Unlock() {
             setPassword(event.target.value);
             unlock.reset();
           }}
-          error={unlock.error ? errorMessage(unlock.error) : undefined}
+          error={error.field}
         />
+        {error.notice && <Notice tone="error">{error.notice}</Notice>}
         <Button
           type="submit"
           variant="primary"

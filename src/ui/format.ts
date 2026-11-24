@@ -11,3 +11,10 @@ export function shorten(value: string, edge = 6): string {
     ? value
     : `${value.slice(0, edge)}…${value.slice(-edge)}`;
 }
+
+/** An auto-lock duration for display, for example "15 minutes" or "1 hour". */
+export function minutesLabel(minutes: number): string {
+  if (minutes < 60) return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  const hours = minutes / 60;
+  return `${hours} ${hours === 1 ? "hour" : "hours"}`;
+}

@@ -1,10 +1,19 @@
 import { useState } from "react";
 import { Address, CopyButton } from "../../components/Address";
 import { Button } from "../../components/Button";
-import { PasswordField, TextField } from "../../components/Field";
+import {
+  PasswordField,
+  TextAreaField,
+  TextField,
+} from "../../components/Field";
 import { Notice } from "../../components/Notice";
 import { Page } from "../../components/Page";
-import { errorMessage, useLoadedState, useWalletAction } from "../../wallet";
+import {
+  errorMessage,
+  splitPasswordError,
+  useLoadedState,
+  useWalletAction,
+} from "../../wallet";
 import type { Navigate } from "./Settings";
 
 export function Accounts({ go, onBack }: { go: Navigate; onBack: () => void }) {
@@ -25,9 +34,11 @@ export function Accounts({ go, onBack }: { go: Navigate; onBack: () => void }) {
                 {account.kind === "imported" && <Tag>Imported</Tag>}
               </span>
               <span className="text-sm/5 text-muted-foreground">
-                {account.kind === "derived"
-                  ? `From your recovery phrase, number ${account.index! + 1}`
-                  : "Not in your recovery phrase"}
+                {account.kind === "imported"
+                  ? "Not in your recovery phrase"
+                  : account.index === undefined
+                    ? "From your recovery phrase"
+                    : `From your recovery phrase, number ${account.index + 1}`}
               </span>
             </button>
           </li>
@@ -140,6 +151,7 @@ function ExportSecret({
   const exportSecret = useWalletAction("exportAccountSecret");
   const [password, setPassword] = useState("");
   const secret = exportSecret.data?.secret;
+  const error = splitPasswordError(exportSecret.error);
 
   return (
     <Page
@@ -163,7 +175,10 @@ function ExportSecret({
           className="grid gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            exportSecret.mutate({ id, password });
+            exportSecret.mutate(
+              { id, password },
+              { onSuccess: () => setPassword("") },
+            );
           }}
         >
           <PasswordField
@@ -176,10 +191,9 @@ function ExportSecret({
               setPassword(event.target.value);
               exportSecret.reset();
             }}
-            error={
-              exportSecret.error ? errorMessage(exportSecret.error) : undefined
-            }
+            error={error.field}
           />
+          {error.notice && <Notice tone="error">{error.notice}</Notice>}
           <Button
             type="submit"
             variant="primary"
@@ -249,9 +263,12 @@ export function ImportAccount({ onDone }: { onDone: () => void }) {
           });
         }}
       >
-        <PasswordField
+        {/* Not a password field, so that password managers do not offer to
+            save the key. */}
+        <TextAreaField
           label="Secret key"
           name="secret"
+          rows={2}
           hint="A key that starts with S, or a base58 seed."
           value={secret}
           onChange={(event) => {

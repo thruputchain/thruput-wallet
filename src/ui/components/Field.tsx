@@ -1,6 +1,8 @@
 import { EyeIcon, EyeSlashIcon } from "@heroicons/react/16/solid";
 import {
+  useEffect,
   useId,
+  useRef,
   useState,
   type InputHTMLAttributes,
   type ReactNode,
@@ -33,7 +35,11 @@ function FieldFrame({ label, hint, error, id, children }: FieldFrameProps) {
         </p>
       )}
       {error && (
-        <p id={`${id}-error`} className="text-sm/5 text-destructive">
+        <p
+          id={`${id}-error`}
+          role="alert"
+          className="text-sm/5 text-destructive"
+        >
           {error}
         </p>
       )}
@@ -44,6 +50,18 @@ function FieldFrame({ label, hint, error, id, children }: FieldFrameProps) {
 function describedBy(id: string, hint: ReactNode, error?: string) {
   if (error) return `${id}-error`;
   return hint ? `${id}-hint` : undefined;
+}
+
+/**
+ * Move focus back to a field when it gets an error. A disabled submit button
+ * drops focus while a request runs, so keyboard users land on the error.
+ */
+function useFocusOnError<E extends HTMLElement>(error: string | undefined) {
+  const ref = useRef<E>(null);
+  useEffect(() => {
+    if (error) ref.current?.focus();
+  }, [error]);
+  return ref;
 }
 
 interface TextFieldProps extends Omit<
@@ -58,9 +76,11 @@ interface TextFieldProps extends Omit<
 
 export function TextField({ label, hint, error, ...props }: TextFieldProps) {
   const id = useId();
+  const ref = useFocusOnError<HTMLInputElement>(error);
   return (
     <FieldFrame label={label} hint={hint} error={error} id={id}>
       <input
+        ref={ref}
         id={id}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy(id, hint, error)}
@@ -79,11 +99,13 @@ export function PasswordField({
   ...props
 }: Omit<TextFieldProps, "type">) {
   const id = useId();
+  const ref = useFocusOnError<HTMLInputElement>(error);
   const [visible, setVisible] = useState(false);
   return (
     <FieldFrame label={label} hint={hint} error={error} id={id}>
       <div className="relative">
         <input
+          ref={ref}
           id={id}
           type={visible ? "text" : "password"}
           aria-invalid={error ? true : undefined}
@@ -127,13 +149,20 @@ export function TextAreaField({
   ...props
 }: TextAreaFieldProps) {
   const id = useId();
+  const ref = useFocusOnError<HTMLTextAreaElement>(error);
   return (
     <FieldFrame label={label} hint={hint} error={error} id={id}>
       <textarea
+        ref={ref}
         id={id}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy(id, hint, error)}
         className={`${control} resize-none font-mono`}
+        // Keep secrets away from writing assistants and spell checkers.
+        spellCheck={false}
+        autoCapitalize="none"
+        autoComplete="off"
+        data-gramm="false"
         {...props}
       />
     </FieldFrame>

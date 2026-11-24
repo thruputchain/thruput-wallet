@@ -39,10 +39,12 @@ function setup(overrides: Partial<Handlers> = {}) {
     ...overrides,
   } as Handlers;
   const beforeHandle = vi.fn(async () => {});
+  const afterChange = vi.fn();
   return {
     handlers,
     beforeHandle,
-    route: createRouter({ handlers, beforeHandle }),
+    afterChange,
+    route: createRouter({ handlers, beforeHandle, afterChange }),
   };
 }
 
@@ -81,6 +83,31 @@ describe("router", () => {
     expect(response).toMatchObject({ ok: false, error: { code: "forbidden" } });
     expect(handlers.lock).not.toHaveBeenCalled();
     expect(beforeHandle).not.toHaveBeenCalled();
+  });
+
+  it("does not count polling as activity", async () => {
+    const { route, beforeHandle } = setup();
+    await route(createUiRequest("getNetworkStatus", {}), walletPage());
+    expect(beforeHandle).not.toHaveBeenCalled();
+    await route(createUiRequest("getState", undefined), walletPage());
+    expect(beforeHandle).toHaveBeenCalledOnce();
+  });
+
+  it("announces changes, but not reads or failures", async () => {
+    const { route, afterChange } = setup({
+      selectNetwork: async () => {
+        throw new WalletError("invalidInput", "Unknown network");
+      },
+    });
+    await route(createUiRequest("getState", undefined), walletPage());
+    await route(
+      createUiRequest("exportMnemonic", { password: "x" }),
+      walletPage(),
+    );
+    await route(createUiRequest("selectNetwork", { id: "x" }), walletPage());
+    expect(afterChange).not.toHaveBeenCalled();
+    await route(createUiRequest("lock", undefined), walletPage());
+    expect(afterChange).toHaveBeenCalledOnce();
   });
 
   it("runs the operation when recording activity fails", async () => {

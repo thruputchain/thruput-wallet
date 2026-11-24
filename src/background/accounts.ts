@@ -121,7 +121,7 @@ export function createAccounts({
   async function verifyPassword(password: string) {
     const key = await deriveKeyForVault(password, envelope());
     if (!equalBytes(key.raw, session.vaultKey()))
-      throw new WalletError("invalidInput", "Wrong password");
+      throw new WalletError("wrongPassword", "Wrong password");
   }
 
   function derivedAccount(

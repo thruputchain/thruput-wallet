@@ -26,16 +26,19 @@ export function startBackground() {
   const session = createSession({ store, settings });
   const accounts = createAccounts({ store, session });
   const networks = createNetworks({ store, session });
-  const route = createRouter({
-    handlers: createHandlers({ accounts, networks, session, settings }),
-    beforeHandle: session.touch,
-  });
-
-  // Open wallet pages read the new state, for example after auto-lock.
-  session.onLockChange(() => {
+  // Open wallet pages read the new state after any change: one made by
+  // another page, or by the background itself, such as auto-lock.
+  const broadcast = () => {
     browser.runtime.sendMessage(createWalletEvent()).catch(() => {
       // No wallet page is open.
     });
+  };
+  session.onLockChange(broadcast);
+
+  const route = createRouter({
+    handlers: createHandlers({ accounts, networks, session, settings }),
+    beforeHandle: session.touch,
+    afterChange: broadcast,
   });
 
   const ready = (async () => {

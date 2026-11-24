@@ -41,7 +41,7 @@ function Screens({ inTab }: { inTab: boolean }) {
         </p>
       </main>
     );
-  if (state.isError)
+  if (!state.data)
     return (
       <main className="grid gap-3 p-4">
         <Notice tone="error">{errorMessage(state.error)}</Notice>
@@ -50,17 +50,28 @@ function Screens({ inTab }: { inTab: boolean }) {
         </div>
       </main>
     );
+  // A failed refetch keeps the last state, so open forms survive it.
+  const refetchError = state.isError ? (
+    <Notice tone="error">{errorMessage(state.error)}</Notice>
+  ) : null;
   if (!state.data.hasVault)
     return (
-      <main className="p-4">
-        <Onboarding />
+      <main className="grid gap-4 p-4">
+        {refetchError}
+        <Onboarding inTab={inTab} />
       </main>
     );
   if (state.data.locked)
     return (
-      <main className="p-4">
+      <main className="grid gap-4 p-4">
+        {refetchError}
         <Unlock />
       </main>
     );
-  return <Main inTab={inTab} />;
+  return (
+    <>
+      {refetchError && <div className="p-4 pb-0">{refetchError}</div>}
+      <Main inTab={inTab} />
+    </>
+  );
 }
