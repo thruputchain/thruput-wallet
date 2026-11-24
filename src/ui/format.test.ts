@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { displayAddress, minutesLabel, shorten } from "./format";
+import { displayAddress, formatCount, minutesLabel, shorten } from "./format";
 
 describe("format", () => {
   it("shows an address as a Z StrKey", () => {
     expect(displayAddress("11111111111111111111111111111111")).toMatch(
       /^Z[A-Z2-7]{55}$/,
+    );
+  });
+
+  it("groups the digits of large counts", () => {
+    expect(formatCount("1000000")).toBe("1,000,000");
+    expect(formatCount("18446744073709551615")).toBe(
+      "18,446,744,073,709,551,615",
     );
   });
 

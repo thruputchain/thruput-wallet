@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type BrowserContext, type Page as PwPage } from "playwright";
-import { Builder, By, type WebDriver } from "selenium-webdriver";
+import { Builder, By, until, type WebDriver } from "selenium-webdriver";
 import firefox from "selenium-webdriver/firefox.js";
 
 /** One page or window, in either browser. */
@@ -15,6 +15,11 @@ export interface Page {
   text(testId: string): Promise<string>;
   /** The visible text of the whole page. */
   bodyText(): Promise<string>;
+  /** Load the page again, as a navigation. */
+  reload(): Promise<void>;
+  /** Close the page, as the user would. */
+  close(): Promise<void>;
+  isClosed(): Promise<boolean>;
 }
 
 /** A browser with the wallet extension installed. */
@@ -87,6 +92,11 @@ async function launchChromium(): Promise<WalletBrowser> {
     text: async (testId) =>
       (await page.getByTestId(testId).textContent()) ?? "",
     bodyText: () => page.locator("body").innerText(),
+    reload: async () => {
+      await page.reload();
+    },
+    close: () => page.close(),
+    isClosed: async () => page.isClosed(),
   });
 
   async function waitForPage(urlPart: string): Promise<Page> {
@@ -122,6 +132,9 @@ async function launchChromium(): Promise<WalletBrowser> {
     },
   };
 }
+
+/** How long Firefox actions wait for an element to appear. */
+const ELEMENT_TIMEOUT_MS = 10_000;
 
 /** A fixed internal UUID, so that extension URLs are known in advance. */
 const FIREFOX_UUID = "5f0f2b6e-6d5b-4c7e-9a52-1b0f8f3c2a10";
@@ -177,9 +190,15 @@ async function launchFirefox(): Promise<WalletBrowser> {
       },
       async click(text) {
         await focus();
-        await driver
-          .findElement(By.xpath(`//button[normalize-space()='${text}']`))
-          .click();
+        // Wait for the button, as Playwright does: a page can still be
+        // rendering after a load or a reload.
+        const button = await driver.wait(
+          until.elementLocated(
+            By.xpath(`//button[normalize-space()='${text}']`),
+          ),
+          ELEMENT_TIMEOUT_MS,
+        );
+        await button.click();
       },
       async text(testId) {
         await focus();
@@ -191,6 +210,16 @@ async function launchFirefox(): Promise<WalletBrowser> {
         await focus();
         return driver.findElement(By.css("body")).getText();
       },
+      async reload() {
+        await focus();
+        await driver.navigate().refresh();
+      },
+      async close() {
+        await focus();
+        await driver.close();
+      },
+      isClosed: async () =>
+        !(await driver.getAllWindowHandles()).includes(handle),
     };
   };
 

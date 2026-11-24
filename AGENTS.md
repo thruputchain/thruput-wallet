@@ -32,6 +32,7 @@
 - The background broadcasts a `WalletEvent` when the wallet locks or unlocks, so open pages refresh.
 - The dapp provider has three hops (`src/shared/bridge.ts`): `inpage.content.ts` (MAIN world, the `WalletProvider`), `bridge.content.ts` (isolated world, checks page messages, one lazy runtime port per document), and `src/background/provider.ts`. The origin always comes from the port sender. Session changes go to tabs with `tabs.sendMessage` and wait for an ack, so they reach the page before a connect or disconnect reply.
 - Approvals (`src/background/approvals.ts`) open `approval.html?id=<uuid>`. They end on decision, window close, page navigation, timeout, lock or network change.
+- A signed transaction gets a signed approval (`src/background/signatures.ts`) in `storage.session`: a digest of the exact signed bytes, bound to origin, account and network. `submitTransaction` uses it once. Lock, unlock, network change and any change to the site's session retire it.
 - Input schemas use Valibot. Do not use Zod: its bundle contains `new Function`, which the CSP rule below forbids and Firefox's linter flags.
 - The extension CSP allows only bundled scripts. Never add `eval`, `new Function`, inline scripts, or remote code or fonts.
 - Use `@thruputchain/client` for validation, encoding, decoding, signing and outcomes. Do not copy SDK logic.
@@ -41,5 +42,6 @@
 - `npm run e2e:build`, then `npm run e2e` (Chromium) or `npm run e2e:firefox`. They need the `thruput` CLI 0.47.0 on PATH with its devnode installed (`thruput toolchain install`). Set `CHROMIUM_PATH` to use a system Chromium instead of Playwright's.
 - `e2e/node.ts` starts an isolated node: its own XDG folders and a free port, so it never collides with a default `thruput node` on 9545. Do not use `@thruputchain/testkit`: the TypeScript testkit is not published.
 - `e2e/browsers.ts` drives Chromium with Playwright and Firefox with Selenium (temporary add-on, fixed extension UUID). Write flows against its `WalletBrowser` interface, so they run in both.
+- `startWallet` in `e2e/harness.ts` starts a node, the dapp server and a browser with a new wallet on that node. Each test file calls it once.
 - The test dapp in `e2e/dapp/` uses `@thruputchain/react`. Tests read elements by `data-testid`.
 - Never stop a `thruput node` that you did not start.
