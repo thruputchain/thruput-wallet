@@ -57,6 +57,7 @@ export function createAccounts({
   iterations = VAULT_ITERATIONS,
 }: AccountsOptions) {
   const vault = store.item<VaultEnvelope | null>("local", "vault", null);
+  const resetListeners = new Set<() => void>();
   const state = store.item<AccountsState>("local", "accounts", EMPTY);
 
   // Operations that change the vault run one at a time.
@@ -388,7 +389,20 @@ export function createAccounts({
       exclusive(async () => {
         await session.lock();
         await store.commit(vault.write(null), state.write(EMPTY));
+        for (const listener of resetListeners) {
+          try {
+            listener();
+          } catch (error) {
+            console.error("A reset listener failed", error);
+          }
+        }
       }),
+
+    /** Called after the wallet resets, so that site connections end. */
+    onReset(listener: () => void) {
+      resetListeners.add(listener);
+      return () => resetListeners.delete(listener);
+    },
   };
 }
 

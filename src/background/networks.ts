@@ -133,6 +133,7 @@ export function createNetworks({
     { identity: Promise<RpcIdentity>; checkedAt: number }
   >();
   const endedListeners = new Set<(networkId: string) => void>();
+  const changeListeners = new Set<() => void>();
 
   function list(): WalletNetwork[] {
     const { custom, pins } = state.get();
@@ -273,6 +274,13 @@ export function createNetworks({
   function changeNetwork() {
     // Work for the old network, such as an approval, must not complete.
     session.advanceEpoch();
+    for (const listener of changeListeners) {
+      try {
+        listener();
+      } catch (error) {
+        console.error("A network listener failed", error);
+      }
+    }
   }
 
   // Network edits run one at a time, and check their conditions inside the
@@ -353,6 +361,12 @@ export function createNetworks({
     onNetworkEnded(listener: (networkId: string) => void) {
       endedListeners.add(listener);
       return () => endedListeners.delete(listener);
+    },
+
+    /** Called when the selected network, or its identity, changes. */
+    onNetworkChange(listener: () => void) {
+      changeListeners.add(listener);
+      return () => changeListeners.delete(listener);
     },
 
     select: (id: string) =>

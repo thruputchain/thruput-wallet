@@ -30,6 +30,8 @@
 - UI lives in `src/ui/`: `App.tsx` picks onboarding, unlock or the main screens from `getState`. Read state with `useWalletState`/`useLoadedState` and change it with `useWalletAction(op)` (`src/ui/wallet.ts`). Never call RPC from the UI. Mutations use `gcTime: 0` because some results are secrets.
 - Styling is Tailwind v4 with the Stellar Thruput tokens in `src/ui/styles.css` (dark by default, light from the system setting). Use the shared components in `src/ui/components/` and Heroicons micro (16px) icons. Fonts are bundled from `@fontsource-variable`.
 - The background broadcasts a `WalletEvent` when the wallet locks or unlocks, so open pages refresh.
+- The dapp provider has three hops (`src/shared/bridge.ts`): `inpage.content.ts` (MAIN world, the `WalletProvider`), `bridge.content.ts` (isolated world, checks page messages, one lazy runtime port per document), and `src/background/provider.ts`. The origin always comes from the port sender. Session changes go to tabs with `tabs.sendMessage` and wait for an ack, so they reach the page before a connect or disconnect reply.
+- Approvals (`src/background/approvals.ts`) open `approval.html?id=<uuid>`. They end on decision, window close, page navigation, timeout, lock or network change.
 - Input schemas use Valibot. Do not use Zod: its bundle contains `new Function`, which the CSP rule below forbids and Firefox's linter flags.
 - The extension CSP allows only bundled scripts. Never add `eval`, `new Function`, inline scripts, or remote code or fonts.
 - Use `@thruputchain/client` for validation, encoding, decoding, signing and outcomes. Do not copy SDK logic.
