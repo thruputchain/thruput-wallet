@@ -39,6 +39,9 @@ export async function startNode(): Promise<LocalNode> {
       devnode,
       "--data-dir",
       join(directory, "node"),
+      // The devnode reserves 15 GiB by default; CI runners have 7 GiB.
+      "--ramdb-bytes",
+      "1G",
     ],
     // Its own process group, so that a stop also reaches the devnode that
     // the CLI starts.
