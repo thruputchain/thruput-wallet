@@ -113,6 +113,7 @@ async function start() {
     signatures,
     sendChange,
     changeTimeoutMs: 50,
+    balanceTimeoutMs: 50,
   });
   await store.load();
   await accounts.create(PHRASE, "correct horse");
@@ -853,6 +854,31 @@ describe("signing", () => {
     const { reply } = await askToSign(setup);
     setup.page.close();
     expect((await reply).error).toMatchObject({ code: 4001 });
+  });
+
+  it("shows an unknown balance when the balance read is slow", async () => {
+    const setup = await connected();
+    setup.rpc.getBalance.mockImplementationOnce(() => new Promise(() => {}));
+    const { reply, id } = await askToSign(setup);
+    expect(setup.approvals.view(id)).toMatchObject({
+      transaction: { freeBalance: null },
+    });
+    setup.approvals.reject(id);
+    await reply;
+  });
+
+  it("does not broadcast when the page closes while it takes the approval", async () => {
+    const setup = await connected();
+    const result = await signed(setup);
+    const take = setup.signatures.take;
+    vi.spyOn(setup.signatures, "take").mockImplementation(async (...args) => {
+      const approval = await take(...args);
+      setup.page.close();
+      return approval;
+    });
+    const reply = await submit(setup, result.signedTransaction);
+    expect(reply.error).toMatchObject({ code: 4900 });
+    expect(setup.rpc.sendTransaction).not.toHaveBeenCalled();
   });
 
   it("retires unused signatures after a lock", async () => {

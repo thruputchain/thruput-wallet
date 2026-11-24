@@ -84,6 +84,8 @@ export interface ProviderOptions {
   sendChange?: (tabId: number, message: ChangeMessage) => Promise<unknown>;
   /** How long to wait for a tab to take a change. */
   changeTimeoutMs?: number;
+  /** How long to wait for the balance that the approval window shows. */
+  balanceTimeoutMs?: number;
 }
 
 /** A frozen or slow tab must not hold up changes for every other site. */
@@ -108,6 +110,7 @@ export function createProvider({
   sendChange = (tabId, message) =>
     browser.tabs.sendMessage(tabId, message, { frameId: 0 }),
   changeTimeoutMs = CHANGE_TIMEOUT_MS,
+  balanceTimeoutMs = BALANCE_TIMEOUT_MS,
 }: ProviderOptions) {
   const documents = store.item<KnownDocument[]>("session", "documents", []);
 
@@ -397,7 +400,7 @@ export function createProvider({
         return signRequest(origin, documentId, request.params, isOpen);
 
       case "submitTransaction":
-        return submit(origin, request.params);
+        return submit(origin, request.params, isOpen);
     }
   }
 
@@ -492,24 +495,31 @@ export function createProvider({
     };
   }
 
-  /** The account's free native balance in base units, or null if unknown. */
+  /**
+   * The account's free native balance in base units, or null if unknown. The
+   * time limit covers the whole lookup, including the network connection.
+   */
   async function freeBalance(address: string): Promise<string | null> {
-    try {
+    const signal = AbortSignal.timeout(balanceTimeoutMs);
+    const read = async () => {
       const client = await networks.client();
       const { rawBalance } = await client.getBalance(
         { address: addressFromBase58(address) },
-        { signal: AbortSignal.timeout(BALANCE_TIMEOUT_MS) },
+        { signal },
       );
       return rawBalance.toString();
-    } catch {
-      return null;
-    }
+    };
+    const timeout = new Promise<null>((resolve) =>
+      signal.addEventListener("abort", () => resolve(null), { once: true }),
+    );
+    return Promise.race([read().catch(() => null), timeout]);
   }
 
   /** Broadcast signed bytes that the user approved for this site, once. */
   async function submit(
     origin: string,
     params: { account: string; networkHash: string; signedTransaction: string },
+    isOpen: () => boolean,
   ): Promise<{ hash: string }> {
     const started = session.epoch();
     const { scope } = await scopeOf(origin, params);
@@ -521,8 +531,9 @@ export function createProvider({
       );
     try {
       const client = await networks.client();
-      // A lock, a network change or a disconnect during the waits above
-      // ends the approval, even after it was taken.
+      // A lock, a network change, a disconnect or a closed page during the
+      // waits above ends the approval, even after it was taken.
+      if (!isOpen()) throw new WalletProviderError(4900, "The page closed");
       assertAllowed(started, scope);
       await sendTransaction(
         client,
