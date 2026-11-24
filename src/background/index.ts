@@ -108,6 +108,15 @@ export function startBackground() {
     return true;
   });
 
+  // A new install opens onboarding in a tab, where the recovery phrase is
+  // safe from a popup that closes.
+  browser.runtime.onInstalled.addListener(({ reason }) => {
+    if (reason === "install")
+      void browser.tabs.create({
+        url: browser.runtime.getURL("/popup.html?view=tab"),
+      });
+  });
+
   browser.alarms.onAlarm.addListener((alarm) => {
     void ready.then(() => session.handleAlarm(alarm.name));
   });
