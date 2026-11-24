@@ -5,10 +5,30 @@ import type { SerializedError } from "./errors";
 export const AUTO_LOCK_MINUTES = [5, 15, 60, 240] as const;
 export type AutoLockMinutes = (typeof AUTO_LOCK_MINUTES)[number];
 
+/** Public data about one account. It holds no secrets. */
+export interface WalletAccount {
+  id: string;
+  name: string;
+  /** `derived` accounts come from the recovery phrase; `imported` ones do not. */
+  kind: "derived" | "imported";
+  /** The SEP-0005 index of a derived account. */
+  index?: number;
+  /** Thruput account address, base58. */
+  address: string;
+  /** Ed25519 public key, base58. */
+  publicKey: string;
+  hidden: boolean;
+}
+
 /** What a UI page needs to know about the wallet to choose a screen. */
 export interface WalletState {
+  /** Whether a wallet exists. If not, the UI shows onboarding. */
+  hasVault: boolean;
   locked: boolean;
   autoLockMinutes: AutoLockMinutes;
+  /** All accounts, including hidden ones. Empty while locked. */
+  accounts: WalletAccount[];
+  selectedAccountId: string | null;
 }
 
 /** The result of each operation. */
@@ -16,7 +36,25 @@ export interface OperationOutputs {
   getState: WalletState;
   lock: WalletState;
   setAutoLock: WalletState;
+  generateMnemonic: { mnemonic: string };
+  createWallet: WalletState;
+  unlock: WalletState;
+  addAccount: WalletState;
+  importAccount: WalletState;
+  renameAccount: WalletState;
+  setAccountHidden: WalletState;
+  selectAccount: WalletState;
+  exportMnemonic: { mnemonic: string };
+  exportAccountSecret: { secret: string };
+  changePassword: WalletState;
+  resetWallet: WalletState;
 }
+
+/** A bounded string, so that a page cannot make the background parse huge input. */
+const text = (max: number) => v.pipe(v.string(), v.maxLength(max));
+const password = text(1024);
+const accountId = text(64);
+const accountName = text(64);
 
 /**
  * Every operation that UI pages can ask the background to do, with the schema
@@ -29,6 +67,21 @@ export const operations = {
   setAutoLock: v.strictObject({
     minutes: v.picklist(AUTO_LOCK_MINUTES),
   }),
+  generateMnemonic: v.undefined(),
+  createWallet: v.strictObject({ mnemonic: text(1024), password }),
+  unlock: v.strictObject({ password }),
+  addAccount: v.strictObject({ name: v.optional(accountName) }),
+  importAccount: v.strictObject({
+    secret: text(256),
+    name: v.optional(accountName),
+  }),
+  renameAccount: v.strictObject({ id: accountId, name: accountName }),
+  setAccountHidden: v.strictObject({ id: accountId, hidden: v.boolean() }),
+  selectAccount: v.strictObject({ id: accountId }),
+  exportMnemonic: v.strictObject({ password }),
+  exportAccountSecret: v.strictObject({ id: accountId, password }),
+  changePassword: v.strictObject({ current: password, next: password }),
+  resetWallet: v.strictObject({ confirm: v.literal(true) }),
 } satisfies Record<keyof OperationOutputs, v.GenericSchema>;
 
 export type Operation = keyof typeof operations;

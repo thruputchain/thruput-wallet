@@ -4,6 +4,7 @@ import { fakeBrowser } from "wxt/testing/fake-browser";
 import { WalletError } from "@/shared/errors";
 import {
   createUiRequest,
+  operations,
   type UiRequest,
   type WalletState,
 } from "@/shared/messages";
@@ -11,15 +12,22 @@ import { createRouter, type Handlers } from "./router";
 
 beforeEach(() => fakeBrowser.reset());
 
-const state: WalletState = { locked: true, autoLockMinutes: 15 };
+const state: WalletState = {
+  hasVault: false,
+  locked: true,
+  autoLockMinutes: 15,
+  accounts: [],
+  selectedAccountId: null,
+};
 
 function setup(overrides: Partial<Handlers> = {}) {
-  const handlers: Handlers = {
-    getState: vi.fn(async () => state),
-    lock: vi.fn(async () => state),
-    setAutoLock: vi.fn(async () => state),
+  // Every handler returns the same state; these tests check routing only.
+  const handlers = {
+    ...Object.fromEntries(
+      Object.keys(operations).map((op) => [op, vi.fn(async () => state)]),
+    ),
     ...overrides,
-  };
+  } as Handlers;
   const beforeHandle = vi.fn(async () => {});
   return {
     handlers,

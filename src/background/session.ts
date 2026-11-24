@@ -118,6 +118,16 @@ export function createSession({
 
     lock,
 
+    /**
+     * Keep the session but use a new vault key, after a password change. The
+     * epoch does not change, so work in progress continues.
+     */
+    async replaceKey(vaultKey: Uint8Array) {
+      if (!isUnlocked())
+        throw new WalletError("locked", "Unlock the wallet first");
+      await save({ ...active!, key: toBase64(vaultKey) });
+    },
+
     /** Restart the auto-lock timer, for example after a settings change. */
     async restartTimer() {
       if (isUnlocked())

@@ -1,30 +1,67 @@
 import type { WalletState } from "@/shared/messages";
+import type { AccountsModule } from "./accounts";
 import type { Handlers } from "./router";
 import type { SessionModule } from "./session";
 import type { SettingsModule } from "./settings";
 
 export interface HandlerDeps {
+  accounts: AccountsModule;
   session: SessionModule;
   settings: SettingsModule;
 }
 
 /** The background side of every UI operation. */
-export function createHandlers({ session, settings }: HandlerDeps): Handlers {
+export function createHandlers({
+  accounts,
+  session,
+  settings,
+}: HandlerDeps): Handlers {
   const state = (): WalletState => ({
+    hasVault: accounts.hasVault(),
     locked: !session.isUnlocked(),
     autoLockMinutes: settings.get().autoLockMinutes,
+    accounts: accounts.list(),
+    selectedAccountId: accounts.selectedId(),
   });
+
+  /** Run a change, then return the new state. */
+  const andState =
+    <I>(change: (input: I) => Promise<unknown>) =>
+    async (input: I) => {
+      await change(input);
+      return state();
+    };
 
   return {
     getState: async () => state(),
-    lock: async () => {
-      await session.lock();
-      return state();
-    },
-    setAutoLock: async ({ minutes }) => {
+    lock: andState(() => session.lock()),
+    setAutoLock: andState(async ({ minutes }) => {
       await settings.setAutoLock(minutes);
       await session.restartTimer();
-      return state();
-    },
+    }),
+    generateMnemonic: async () => ({ mnemonic: accounts.generateMnemonic() }),
+    createWallet: andState(({ mnemonic, password }) =>
+      accounts.create(mnemonic, password),
+    ),
+    unlock: andState(({ password }) => accounts.unlock(password)),
+    addAccount: andState(({ name }) => accounts.addAccount(name)),
+    importAccount: andState(({ secret, name }) =>
+      accounts.importAccount(secret, name),
+    ),
+    renameAccount: andState(({ id, name }) => accounts.renameAccount(id, name)),
+    setAccountHidden: andState(({ id, hidden }) =>
+      accounts.setHidden(id, hidden),
+    ),
+    selectAccount: andState(({ id }) => accounts.select(id)),
+    exportMnemonic: async ({ password }) => ({
+      mnemonic: await accounts.exportMnemonic(password),
+    }),
+    exportAccountSecret: async ({ id, password }) => ({
+      secret: await accounts.exportSecret(id, password),
+    }),
+    changePassword: andState(({ current, next }) =>
+      accounts.changePassword(current, next),
+    ),
+    resetWallet: andState(() => accounts.reset()),
   };
 }

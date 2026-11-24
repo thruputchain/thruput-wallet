@@ -10,6 +10,15 @@ export interface StoreItem<T> {
   set(value: T): Promise<void>;
   /** Change the value. `change` gets a copy that it may edit or replace. */
   update(change: (draft: T) => T | void): Promise<void>;
+  /** A write for {@link Store.commit}, which saves several items at once. */
+  write(value: T): ItemWrite;
+}
+
+/** One item's new value, for {@link Store.commit}. */
+export interface ItemWrite {
+  readonly area: StorageAreaName;
+  readonly key: string;
+  readonly value: unknown;
 }
 
 /** Changes `storage.local` from one schema version to the next. */
@@ -27,6 +36,11 @@ export interface Store {
   item<T>(area: StorageAreaName, key: string, fallback: T): StoreItem<T>;
   /** Run migrations, then read every registered key into memory. */
   load(): Promise<void>;
+  /**
+   * Save several items of one area in one storage write, so that they change
+   * together or not at all.
+   */
+  commit(...writes: ItemWrite[]): Promise<void>;
   readonly schemaVersion: number;
 }
 
@@ -82,14 +96,41 @@ export function createStore({ migrations = [] }: StoreOptions = {}): Store {
       enqueue(async () => {
         const draft = structuredClone(get());
         const result = change(draft);
-        const value = deepFreeze(
-          structuredClone(result === undefined ? draft : result),
-        );
-        await browser.storage[area].set({ [key]: value });
-        cache.set(itemId, value);
+        await save([
+          { area, key, value: result === undefined ? draft : result },
+        ]);
       });
 
-    return { get, update, set: (value) => update(() => value) };
+    return {
+      get,
+      update,
+      set: (value) => update(() => value),
+      write: (value) => ({ area, key, value }),
+    };
+  }
+
+  /** Save, then update memory. Call only from inside the queue. */
+  async function save(writes: readonly ItemWrite[]) {
+    const area = writes[0]?.area;
+    if (!area) return;
+    if (writes.some((write) => write.area !== area))
+      throw new Error("A commit must write to one storage area");
+    const values = writes.map(({ key, value }) => ({
+      id: id(area, key),
+      key,
+      value: deepFreeze(structuredClone(value)),
+    }));
+    if (values.some((value) => !items.has(value.id)))
+      throw new Error("Commit only registered items");
+    await browser.storage[area].set(
+      Object.fromEntries(values.map(({ key, value }) => [key, value])),
+    );
+    for (const { id: valueId, value } of values) cache.set(valueId, value);
+  }
+
+  function commit(...writes: ItemWrite[]) {
+    if (!loaded) throw new Error("Commit after the store loads");
+    return enqueue(() => save(writes));
   }
 
   async function load() {
@@ -167,7 +208,7 @@ export function createStore({ migrations = [] }: StoreOptions = {}): Store {
     }
   }
 
-  return { item, load, schemaVersion };
+  return { item, load, commit, schemaVersion };
 }
 
 function deepFreeze<T>(value: T): T {
