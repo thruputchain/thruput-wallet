@@ -2,7 +2,9 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize, sep } from "node:path";
-import type { Page } from "./browsers";
+import type { WalletAccount, WalletState } from "@/shared/messages";
+import { launch, type Page, type WalletBrowser } from "./browsers";
+import { startNode, type LocalNode } from "./node";
 
 const TYPES: Record<string, string> = {
   ".html": "text/html",
@@ -91,4 +93,112 @@ export async function callWallet<T>(
   if (!result.ok)
     throw new Error(`${op}: ${result.error?.code}: ${result.error?.message}`);
   return result.value;
+}
+
+/** A browser with a set-up wallet, a local node and the test dapp. */
+export interface WalletSetup {
+  node: LocalNode;
+  browser: WalletBrowser;
+  /** The wallet tab, for wallet operations. */
+  wallet: Page;
+  /** The wallet's first account. */
+  account: WalletAccount;
+  /** The dapp URL for the local node. */
+  dappUrl: string;
+  /** Stop everything. Tries every step, even when one fails. */
+  stop(): Promise<void>;
+}
+
+/**
+ * Start a node, the dapp server and a browser, then set up the wallet as a
+ * user would: a new wallet on the local node's network.
+ */
+export async function startWallet(browserName: string): Promise<WalletSetup> {
+  const started = await Promise.allSettled([
+    startNode(),
+    serveDapp(),
+    launch(browserName),
+  ]);
+  const [node, dapp, browser] = started.map((result) =>
+    result.status === "fulfilled" ? result.value : undefined,
+  ) as [LocalNode?, Awaited<ReturnType<typeof serveDapp>>?, WalletBrowser?];
+  const stop = async () => {
+    const results = await Promise.allSettled([
+      browser?.close(),
+      Promise.resolve(dapp?.close()),
+      node?.stop(),
+    ]);
+    for (const result of results)
+      if (result.status === "rejected") throw result.reason;
+  };
+
+  try {
+    for (const result of started)
+      if (result.status === "rejected") throw result.reason;
+    const wallet = await browser!.walletPage();
+    const { mnemonic } = await callWallet<{ mnemonic: string }>(
+      wallet,
+      "generateMnemonic",
+    );
+    await callWallet(wallet, "createWallet", {
+      mnemonic,
+      password: "correct horse",
+    });
+    const preview = await callWallet<{ rpcUrl: string; networkHash: string }>(
+      wallet,
+      "previewNetwork",
+      { rpcUrl: node!.rpcUrl },
+    );
+    const state = await callWallet<WalletState>(wallet, "addNetwork", {
+      name: "E2E node",
+      rpcUrl: preview.rpcUrl,
+      networkHash: preview.networkHash,
+    });
+    return {
+      node: node!,
+      browser: browser!,
+      wallet,
+      account: state.accounts[0]!,
+      dappUrl: `${dapp!.url}?rpc=${encodeURIComponent(node!.rpcUrl)}`,
+      stop,
+    };
+  } catch (error) {
+    await stop().catch(() => undefined);
+    throw error;
+  }
+}
+
+/** Open the dapp, and wait until it finds the wallet. */
+export async function openDapp({ browser, dappUrl }: WalletSetup) {
+  const dapp = await browser.open(dappUrl);
+  await waitFor(
+    async () =>
+      (await dapp.text("providers")).includes("network.thruput.wallet"),
+    "the dapp to discover the wallet",
+    { context: () => dapp.bodyText() },
+  );
+  return dapp;
+}
+
+/** Wait for the approval window, with text that shows it is ready. */
+export async function waitForApproval(
+  browser: WalletBrowser,
+  text: string,
+): Promise<Page> {
+  const approval = await browser.waitForPage("approval.html");
+  await waitFor(
+    async () => (await approval.bodyText()).includes(text),
+    `the approval window to show "${text}"`,
+    { context: () => approval.bodyText() },
+  );
+  return approval;
+}
+
+/** Wait until a dapp element has the expected text. */
+export function waitForText(page: Page, testId: string, expected: string) {
+  return waitFor(
+    async () => (await page.text(testId)) === expected,
+    `${testId} to be "${expected}"`,
+    { context: () => page.bodyText() },
+  );
 }

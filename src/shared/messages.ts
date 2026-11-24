@@ -91,12 +91,37 @@ export interface OperationOutputs {
 }
 
 /** A request that waits for the user in the approval window. */
-export interface ApprovalView {
+export type ApprovalView = ConnectApprovalView | SignApprovalView;
+
+interface ApprovalBase {
   id: string;
-  kind: "connect";
   /** The site that asks, from the browser, not from the page. */
   origin: string;
   networkId: string;
+}
+
+export interface ConnectApprovalView extends ApprovalBase {
+  kind: "connect";
+}
+
+/** A site asks the user to sign one transaction. */
+export interface SignApprovalView extends ApprovalBase {
+  kind: "sign";
+  /** The signing account address, base58. */
+  account: string;
+  transaction: TransactionSummary;
+}
+
+/** What the wallet knows about a transaction before it signs it. */
+export interface TransactionSummary {
+  /** Transaction hash, base58. */
+  hash: string;
+  /** The root gas limit, a decimal string. It reserves free balance; it is not a fee. */
+  computeLimit: string;
+  /** The account's free native balance in base units, or null if unknown. */
+  freeBalance: string | null;
+  /** The last block that can include the transaction, a decimal string. */
+  expiryHeight: string;
 }
 
 /** A site connected on the selected network. */

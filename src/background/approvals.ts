@@ -1,7 +1,11 @@
 import { WalletProviderError } from "@thruputchain/client/provider";
 import { browser } from "wxt/browser";
 import { WalletError } from "@/shared/errors";
-import type { ApprovalView } from "@/shared/messages";
+import type {
+  ApprovalView,
+  ConnectApprovalView,
+  SignApprovalView,
+} from "@/shared/messages";
 
 /** How long a site waits for the user before its request fails. */
 export const APPROVAL_TIMEOUT_MS = 2 * 60_000;
@@ -13,13 +17,25 @@ export const MAX_APPROVALS = 8;
  */
 export const REJECTION_COOLDOWN_MS = 60_000;
 
-interface Pending extends ApprovalView {
+interface Pending {
+  view: ApprovalView;
   documentId: string;
   windowId?: number;
   timer: ReturnType<typeof setTimeout>;
+  /** Connect approvals get the chosen account IDs; sign approvals ignore them. */
   resolve: (accountIds: string[]) => void;
   reject: (error: WalletProviderError) => void;
 }
+
+/** A type without its `id`, for each member of a union. */
+type WithoutId<V> = V extends unknown ? Omit<V, "id"> : never;
+/** An approval's details before it has an ID. */
+type Details = WithoutId<ApprovalView>;
+
+/** What a site asks for, and the document that asks. */
+type Request<V extends ApprovalView> = Omit<V, "id" | "kind"> & {
+  documentId: string;
+};
 
 export interface ApprovalsOptions {
   now?: () => number;
@@ -86,67 +102,84 @@ export function createApprovals({
   function reject(id: string, message: string, byUser = false) {
     const approval = finish(id);
     if (!approval) return;
-    if (byUser) recordDecline(approval.origin);
+    if (byUser) recordDecline(approval.view.origin);
     approval.reject(new WalletProviderError(4001, message));
+  }
+
+  /** End every waiting approval that matches. */
+  function endWhere(message: string, matches: (view: ApprovalView) => boolean) {
+    for (const [id, approval] of [...pending])
+      if (matches(approval.view)) reject(id, message);
   }
 
   if (browser.windows?.onRemoved)
     browser.windows.onRemoved.addListener((windowId) => {
-      for (const approval of pending.values())
+      for (const [id, approval] of [...pending])
         if (approval.windowId === windowId)
-          reject(approval.id, "The user closed the approval window", true);
+          reject(id, "The user closed the approval window", true);
     });
 
-  return {
-    /**
-     * Ask the user to approve a connection. Resolves with the chosen account
-     * IDs; rejects with provider error 4001 when the request ends otherwise.
-     */
-    async requestConnect(request: {
-      origin: string;
-      documentId: string;
-      networkId: string;
-    }): Promise<string[]> {
-      if (coolingDown(request.origin))
+  /**
+   * Open the approval window and wait for the user. Resolves with the chosen
+   * account IDs; rejects with provider error 4001 when the request ends
+   * otherwise.
+   */
+  async function open(details: Details, documentId: string): Promise<string[]> {
+    if (coolingDown(details.origin))
+      throw new WalletProviderError(
+        4001,
+        "The user turned down this site's recent requests. Try again later.",
+      );
+    if (pending.size >= MAX_APPROVALS)
+      throw new WalletProviderError(-32002, "Too many wallet requests wait");
+    for (const approval of pending.values())
+      if (approval.view.origin === details.origin)
         throw new WalletProviderError(
-          4001,
-          "The user turned down this site's recent requests. Try again later.",
+          -32002,
+          "This site already has a request waiting in the wallet",
         );
-      if (pending.size >= MAX_APPROVALS)
-        throw new WalletProviderError(-32002, "Too many wallet requests wait");
-      for (const approval of pending.values())
-        if (approval.origin === request.origin)
-          throw new WalletProviderError(
-            -32002,
-            "This site already has a request waiting in the wallet",
-          );
 
-      const id = crypto.randomUUID();
-      const decision = new Promise<string[]>((onApprove, onEnd) => {
-        pending.set(id, {
-          id,
-          kind: "connect",
-          ...request,
-          resolve: onApprove,
-          reject: onEnd,
-          timer: setTimeout(
-            // An ignored request counts as turned down, so a site cannot
-            // reopen the window forever by letting requests time out.
-            () => reject(id, "The request timed out", true),
-            APPROVAL_TIMEOUT_MS,
-          ),
-        });
+    const id = crypto.randomUUID();
+    const decision = new Promise<string[]>((onApprove, onEnd) => {
+      pending.set(id, {
+        view: { ...details, id },
+        documentId,
+        resolve: onApprove,
+        reject: onEnd,
+        timer: setTimeout(
+          // An ignored request counts as turned down, so a site cannot
+          // reopen the window forever by letting requests time out.
+          () => reject(id, "The request timed out", true),
+          APPROVAL_TIMEOUT_MS,
+        ),
       });
-      const windowId = await openWindow(
-        browser.runtime.getURL(`/approval.html?id=${id}`),
-      ).catch(() => undefined);
-      const approval = pending.get(id);
-      if (!approval) {
-        if (windowId !== undefined) closeWindow(windowId).catch(() => {});
-      } else if (windowId === undefined) {
-        reject(id, "Could not open the approval window");
-      } else approval.windowId = windowId;
-      return decision;
+    });
+    const windowId = await openWindow(
+      browser.runtime.getURL(`/approval.html?id=${id}`),
+    ).catch(() => undefined);
+    const approval = pending.get(id);
+    if (!approval) {
+      if (windowId !== undefined) closeWindow(windowId).catch(() => {});
+    } else if (windowId === undefined) {
+      reject(id, "Could not open the approval window");
+    } else approval.windowId = windowId;
+    return decision;
+  }
+
+  return {
+    /** Ask the user which accounts a site may see. Resolves with their IDs. */
+    requestConnect: ({
+      documentId,
+      ...details
+    }: Request<ConnectApprovalView>) =>
+      open({ ...details, kind: "connect" }, documentId),
+
+    /** Ask the user to sign a transaction. Resolves when they approve. */
+    async requestSign({
+      documentId,
+      ...details
+    }: Request<SignApprovalView>): Promise<void> {
+      await open({ ...details, kind: "sign" }, documentId);
     },
 
     /** The approval for the window that shows it. */
@@ -154,8 +187,7 @@ export function createApprovals({
       const approval = pending.get(id);
       if (!approval)
         throw new WalletError("invalidInput", "This request has ended");
-      const { kind, origin, networkId } = approval;
-      return { id, kind, origin, networkId };
+      return approval.view;
     },
 
     approve(id: string, accountIds: string[]) {
@@ -169,17 +201,20 @@ export function createApprovals({
 
     /** End every approval of a document, after it goes away. */
     endDocument(documentId: string) {
-      for (const approval of [...pending.values()])
+      for (const [id, approval] of [...pending])
         if (approval.documentId === documentId)
-          reject(approval.id, "The page closed or navigated");
+          reject(id, "The page closed or navigated");
     },
 
     /** End approvals that a session change makes invalid. */
     endAll(message: string, origin?: string) {
-      for (const approval of [...pending.values()])
-        if (origin === undefined || approval.origin === origin)
-          reject(approval.id, message);
+      endWhere(
+        message,
+        (view) => origin === undefined || view.origin === origin,
+      );
     },
+
+    endWhere,
   };
 }
 

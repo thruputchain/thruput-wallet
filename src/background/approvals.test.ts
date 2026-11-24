@@ -164,4 +164,47 @@ describe("approvals", () => {
       code: 4001,
     });
   });
+
+  it("shows a sign request, and resolves when the user approves", async () => {
+    const approvals = setup();
+    const transaction = {
+      hash: "h",
+      computeLimit: "1000",
+      freeBalance: "5",
+      expiryHeight: "9",
+    };
+    const decision = approvals.requestSign({
+      ...request(),
+      account: "a",
+      transaction,
+    });
+    await vi.waitFor(() => expect(openWindow).toHaveBeenCalled());
+    expect(approvals.view(lastId())).toEqual({
+      id: lastId(),
+      kind: "sign",
+      origin: "https://app.example",
+      networkId: "futurenet",
+      account: "a",
+      transaction,
+    });
+    approvals.approve(lastId(), []);
+    await expect(decision).resolves.toBeUndefined();
+  });
+
+  it("ends only the requests that match", async () => {
+    const approvals = setup();
+    const kept = approvals.requestConnect(request("https://kept.example"));
+    const ended = approvals.requestConnect(request("https://ended.example"));
+    await vi.waitFor(() => expect(openWindow).toHaveBeenCalledTimes(2));
+    approvals.endWhere(
+      "changed",
+      (view) => view.origin === "https://ended.example",
+    );
+    await expect(ended).rejects.toMatchObject({ code: 4001 });
+    approvals.approve(
+      new URL(openWindow.mock.calls[0]![0]).searchParams.get("id")!,
+      ["x"],
+    );
+    await expect(kept).resolves.toEqual(["x"]);
+  });
 });

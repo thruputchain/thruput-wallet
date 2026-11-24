@@ -15,6 +15,11 @@ export interface Page {
   text(testId: string): Promise<string>;
   /** The visible text of the whole page. */
   bodyText(): Promise<string>;
+  /** Load the page again, as a navigation. */
+  reload(): Promise<void>;
+  /** Close the page, as the user would. */
+  close(): Promise<void>;
+  isClosed(): Promise<boolean>;
 }
 
 /** A browser with the wallet extension installed. */
@@ -87,6 +92,11 @@ async function launchChromium(): Promise<WalletBrowser> {
     text: async (testId) =>
       (await page.getByTestId(testId).textContent()) ?? "",
     bodyText: () => page.locator("body").innerText(),
+    reload: async () => {
+      await page.reload();
+    },
+    close: () => page.close(),
+    isClosed: async () => page.isClosed(),
   });
 
   async function waitForPage(urlPart: string): Promise<Page> {
@@ -191,6 +201,16 @@ async function launchFirefox(): Promise<WalletBrowser> {
         await focus();
         return driver.findElement(By.css("body")).getText();
       },
+      async reload() {
+        await focus();
+        await driver.navigate().refresh();
+      },
+      async close() {
+        await focus();
+        await driver.close();
+      },
+      isClosed: async () =>
+        !(await driver.getAllWindowHandles()).includes(handle),
     };
   };
 

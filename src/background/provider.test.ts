@@ -1,8 +1,34 @@
-import type { CoreThruputClient } from "@thruputchain/client";
+import {
+  blockHeight,
+  createPubkeyAccount,
+  defaultWalletAdapter,
+  deserializeSignedTransaction,
+  Ed25519Signer,
+  fromHex0x,
+  gasAmount,
+  hashFromBase58,
+  hashSignedTransaction,
+  JsonRpcError,
+  NativeRpcError,
+  networkHash,
+  toHex0x,
+  type CoreThruputClient,
+} from "@thruputchain/client";
+import { ERC20 } from "@thruputchain/client/contracts";
 import {
   parseWalletCapabilities,
   parseWalletSession,
+  verifySignTransactionResult,
+  type SignTransactionResult,
 } from "@thruputchain/client/provider";
+import {
+  createTransaction,
+  deserializeTransaction,
+  serializeSignedTransaction,
+  serializeTransaction,
+  signTransaction,
+} from "@thruputchain/client/transaction";
+import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Browser } from "wxt/browser";
 import { fakeBrowser } from "wxt/testing/fake-browser";
@@ -15,10 +41,12 @@ import {
 import { createAccounts } from "./accounts";
 import { createApprovals } from "./approvals";
 import { createConnections } from "./connections";
+import { deriveSeed } from "./keys";
 import { createNetworks } from "./networks";
 import { createProvider, trustedOrigin } from "./provider";
 import { createSession } from "./session";
 import { createSettings } from "./settings";
+import { createSignedApprovals } from "./signatures";
 import { createStore } from "./store";
 
 const PHRASE =
@@ -28,8 +56,25 @@ const ORIGIN = "https://app.example";
 
 beforeEach(() => fakeBrowser.reset());
 
+/** A fake RPC client: it reports a balance and accepts every transaction. */
+function fakeClient() {
+  return {
+    discovery: { network: { networkHash: hashFromBase58(HASH) } },
+    getBalance: vi.fn(async () => ({ rawBalance: 10_000_000n })),
+    sendTransaction: vi.fn(
+      async ({ signedTransaction }: { signedTransaction: Uint8Array }) => ({
+        admission: "accepted",
+        transactionHash: hashSignedTransaction(
+          deserializeSignedTransaction(signedTransaction),
+        ),
+      }),
+    ),
+  };
+}
+
 /** The background modules, with a fake RPC and a fake approval window. */
 async function start() {
+  const rpc = fakeClient();
   const store = createStore();
   const settings = createSettings(store);
   const session = createSession({ store, settings });
@@ -38,12 +83,13 @@ async function start() {
     store,
     session,
     connect: async () => ({
-      client: {} as CoreThruputClient,
+      client: rpc as unknown as CoreThruputClient,
       networkHash: HASH,
       readNetworkHash: async () => HASH,
     }),
   });
   const connections = createConnections({ store });
+  const signatures = createSignedApprovals({ store });
   const opened: string[] = [];
   const approvals = createApprovals({
     openWindow: async (url) => {
@@ -64,6 +110,7 @@ async function start() {
     networks,
     connections,
     approvals,
+    signatures,
     sendChange,
     changeTimeoutMs: 50,
   });
@@ -76,7 +123,9 @@ async function start() {
     networks,
     connections,
     approvals,
+    signatures,
     provider,
+    rpc,
     opened,
     events,
     sendChange,
@@ -275,8 +324,7 @@ describe("provider", () => {
     expect(parseWalletCapabilities(ok.result)).toEqual({
       account: first!.address,
       networkHash: HASH,
-      // Batches need signing, which is not available yet.
-      atomicBatch: null,
+      atomicBatch: { maxCalls: 16 },
     });
     const notConnected = await page.request({
       method: "getCapabilities",
@@ -436,6 +484,7 @@ describe("provider", () => {
       networks,
       connections,
       approvals,
+      signatures: createSignedApprovals({ store }),
       ready: () => loaded,
       sendChange: async () => true,
     });
@@ -452,5 +501,361 @@ describe("provider", () => {
     await vi.waitFor(() => expect(page.replies).toHaveLength(1));
     expect(page.replies[0]!.error).toMatchObject({ code: 4900 });
     expect(openWindow).not.toHaveBeenCalled();
+  });
+});
+
+/** The signer of a derived account, from the test phrase. */
+function signerFor(index: number) {
+  return Ed25519Signer.fromSeed(deriveSeed(PHRASE, index));
+}
+
+/** An unsigned DefaultWallet transaction from a derived account, as hex. */
+function unsignedTransaction(index: number, computeLimit = 1_000_000n) {
+  const account = createPubkeyAccount({ signer: signerFor(index), nonce: 0n });
+  const transfer = ERC20.v0_1.transfer.call({
+    address: NATIVE_TOKEN_ADDRESS,
+    gasLimit: gasAmount(500_000n),
+    args: { receiver: account.address, amount: 1n },
+  });
+  const transaction = createTransaction({
+    invocation: defaultWalletAdapter.createRootInvocation(account.address, {
+      invocation: transfer.invocation,
+      gasLimit: gasAmount(computeLimit),
+    }),
+    uniquifier: {
+      block_expiry_height: blockHeight(100n),
+      nonce: BigInt(Math.floor(Math.random() * 1e9)),
+    },
+    contracts_to_deploy: [],
+    auth_claim: account.authClaim,
+  });
+  return toHex0x(serializeTransaction(transaction));
+}
+
+describe("signing", () => {
+  /** A site connected to both accounts, with a page open. */
+  async function connected() {
+    const setup = await start();
+    const accounts = setup.accounts.list();
+    await setup.connections.grant(
+      "futurenet",
+      ORIGIN,
+      accounts.map((account) => account.address),
+    );
+    const page = openPort(setup.provider, setup.events);
+    return { ...setup, page, list: accounts };
+  }
+
+  type Connected = Awaited<ReturnType<typeof connected>>;
+
+  /** Ask to sign, and wait for the approval window. */
+  async function askToSign(
+    setup: Connected,
+    transaction = unsignedTransaction(0),
+    account = setup.list[0]!.address,
+  ) {
+    const opened = setup.opened.length;
+    const reply = setup.page.request({
+      method: "signTransaction",
+      params: { account, networkHash: HASH, transaction },
+    });
+    await vi.waitFor(() => expect(setup.opened).toHaveLength(opened + 1));
+    return { reply, id: setup.opened.at(-1)! };
+  }
+
+  /** Ask to sign, approve, and return the result. */
+  async function signed(
+    setup: Connected,
+    transaction = unsignedTransaction(0),
+  ) {
+    const { reply, id } = await askToSign(setup, transaction);
+    setup.approvals.approve(id, []);
+    const { result, error } = await reply;
+    expect(error).toBeUndefined();
+    return result as SignTransactionResult;
+  }
+
+  const submit = (
+    setup: Connected,
+    signedTransaction: string,
+    page = setup.page,
+  ) =>
+    page.request({
+      method: "submitTransaction",
+      params: {
+        account: setup.list[0]!.address,
+        networkHash: HASH,
+        signedTransaction,
+      },
+    });
+
+  const wire = (setup: Connected, index = 0) => ({
+    address: setup.list[index]!.address,
+    publicKey: setup.list[index]!.publicKey,
+    nonce: "0",
+  });
+
+  it("shows the transaction, and returns a signature that apps can verify", async () => {
+    const setup = await connected();
+    const transaction = unsignedTransaction(0);
+    const { reply, id } = await askToSign(setup, transaction);
+    const view = setup.approvals.view(id);
+    expect(view).toMatchObject({
+      kind: "sign",
+      origin: ORIGIN,
+      networkId: "futurenet",
+      account: setup.list[0]!.address,
+      transaction: {
+        computeLimit: "1000000",
+        freeBalance: "10000000",
+        expiryHeight: "100",
+      },
+    });
+    setup.approvals.approve(id, []);
+    const { result } = await reply;
+    const verified = await verifySignTransactionResult(
+      result,
+      transaction,
+      wire(setup),
+      HASH,
+    );
+    // The window showed the hash of the transaction that the wallet signed.
+    expect(view.kind === "sign" && view.transaction.hash).toBe(verified.hash);
+    // Signing never broadcasts.
+    expect(setup.rpc.sendTransaction).not.toHaveBeenCalled();
+  });
+
+  it("signs batches with the same flow", async () => {
+    const setup = await connected();
+    const account = createPubkeyAccount({ signer: signerFor(0), nonce: 0n });
+    const calls = Array.from(
+      { length: 16 },
+      () =>
+        ERC20.v0_1.transfer.call({
+          address: NATIVE_TOKEN_ADDRESS,
+          gasLimit: gasAmount(100_000n),
+          args: { receiver: account.address, amount: 1n },
+        }).invocation,
+    );
+    const transaction = toHex0x(
+      serializeTransaction(
+        createTransaction({
+          invocation: defaultWalletAdapter.createBatchRootInvocation!(
+            account.address,
+            { invocations: calls, gasLimit: gasAmount(2_000_000n) },
+          ),
+          uniquifier: { block_expiry_height: blockHeight(100n), nonce: 1n },
+          contracts_to_deploy: [],
+          auth_claim: account.authClaim,
+        }),
+      ),
+    );
+    const result = await signed(setup, transaction);
+    await expect(
+      verifySignTransactionResult(result, transaction, wire(setup), HASH),
+    ).resolves.toBeDefined();
+  });
+
+  it("broadcasts approved bytes once, and refuses a second submission", async () => {
+    const setup = await connected();
+    const result = await signed(setup);
+
+    const first = await submit(setup, result.signedTransaction);
+    expect(first.result).toEqual({ hash: result.hash });
+    expect(setup.rpc.sendTransaction).toHaveBeenCalledOnce();
+
+    const second = await submit(setup, result.signedTransaction);
+    expect(second.error).toMatchObject({ code: 4100 });
+    expect(setup.rpc.sendTransaction).toHaveBeenCalledOnce();
+  });
+
+  it("lets only one of two concurrent submissions through", async () => {
+    const setup = await connected();
+    const result = await signed(setup);
+    const replies = await Promise.all([
+      submit(setup, result.signedTransaction),
+      submit(setup, result.signedTransaction),
+    ]);
+    expect(replies.filter((reply) => reply.error)).toHaveLength(1);
+    expect(setup.rpc.sendTransaction).toHaveBeenCalledOnce();
+  });
+
+  it("refuses signed bytes that the user did not approve", async () => {
+    const setup = await connected();
+    await signed(setup);
+    // Valid bytes with a valid signature, but not the approved transaction.
+    const other = await signTransaction(
+      deserializeTransaction(fromHex0x(unsignedTransaction(0))),
+      [{ signer: signerFor(0), publicKeyId: 0n }],
+      networkHash(hashFromBase58(HASH)),
+    );
+    const reply = await submit(
+      setup,
+      toHex0x(serializeSignedTransaction(other)),
+    );
+    expect(reply.error).toMatchObject({ code: 4100 });
+    expect(setup.rpc.sendTransaction).not.toHaveBeenCalled();
+  });
+
+  it("refuses another site's approval", async () => {
+    const setup = await connected();
+    const result = await signed(setup);
+    const otherOrigin = "https://other.example";
+    await setup.connections.grant("futurenet", otherOrigin, [
+      setup.list[0]!.address,
+    ]);
+    const other = openPort(setup.provider, setup.events, {
+      url: `${otherOrigin}/`,
+      origin: otherOrigin,
+    });
+    const reply = await submit(setup, result.signedTransaction, other);
+    expect(reply.error).toMatchObject({ code: 4100 });
+    // The approval still works for the site that got it.
+    expect((await submit(setup, result.signedTransaction)).result).toEqual({
+      hash: result.hash,
+    });
+  });
+
+  it("refuses a transaction for another account, or an account the site cannot use", async () => {
+    const setup = await connected();
+    const mismatch = await setup.page.request({
+      method: "signTransaction",
+      params: {
+        account: setup.list[0]!.address,
+        networkHash: HASH,
+        transaction: unsignedTransaction(1),
+      },
+    });
+    expect(mismatch.error).toMatchObject({ code: 4100 });
+
+    await setup.connections.grant("futurenet", ORIGIN, [
+      setup.list[0]!.address,
+    ]);
+    const notConnected = await setup.page.request({
+      method: "signTransaction",
+      params: {
+        account: setup.list[1]!.address,
+        networkHash: HASH,
+        transaction: unsignedTransaction(1),
+      },
+    });
+    expect(notConnected.error).toMatchObject({ code: 4100 });
+    expect(setup.opened).toHaveLength(0);
+  });
+
+  it("refuses a request for another network", async () => {
+    const setup = await connected();
+    const reply = await setup.page.request({
+      method: "signTransaction",
+      params: {
+        account: setup.list[0]!.address,
+        networkHash: "11111111111111111111111111111111",
+        transaction: unsignedTransaction(0),
+      },
+    });
+    expect(reply.error).toMatchObject({ code: 4901 });
+  });
+
+  it("returns 4001 when the user rejects, and signs nothing", async () => {
+    const setup = await connected();
+    const { reply, id } = await askToSign(setup);
+    setup.approvals.reject(id);
+    expect((await reply).error).toMatchObject({ code: 4001 });
+  });
+
+  it("shows an unknown balance when the balance read fails", async () => {
+    const setup = await connected();
+    setup.rpc.getBalance.mockRejectedValueOnce(new Error("offline"));
+    const { reply, id } = await askToSign(setup);
+    expect(setup.approvals.view(id)).toMatchObject({
+      transaction: { freeBalance: null },
+    });
+    setup.approvals.reject(id);
+    await reply;
+  });
+
+  it.each([
+    ["the page closes", (setup: Connected) => setup.page.close(), 4900],
+    ["the wallet locks", (setup: Connected) => setup.session.lock(), 4100],
+  ])(
+    "opens no window when %s during the balance read",
+    async (_, change, code) => {
+      const setup = await connected();
+      let answer!: (value: { rawBalance: bigint }) => void;
+      setup.rpc.getBalance.mockImplementationOnce(
+        () => new Promise((resolve) => (answer = resolve)),
+      );
+      const reply = setup.page.request({
+        method: "signTransaction",
+        params: {
+          account: setup.list[0]!.address,
+          networkHash: HASH,
+          transaction: unsignedTransaction(0),
+        },
+      });
+      await vi.waitFor(() => expect(setup.rpc.getBalance).toHaveBeenCalled());
+      await change(setup);
+      answer({ rawBalance: 0n });
+      expect((await reply).error).toMatchObject({ code });
+      expect(setup.opened).toHaveLength(0);
+    },
+  );
+
+  it("retires unused signatures after a lock", async () => {
+    const setup = await connected();
+    const result = await signed(setup);
+    await setup.session.lock();
+    await setup.provider.publish();
+    await setup.accounts.unlock("correct horse");
+    expect((await submit(setup, result.signedTransaction)).error).toMatchObject(
+      { code: 4100 },
+    );
+  });
+
+  it("ends a waiting request and retires signatures when the account leaves the site", async () => {
+    const setup = await connected();
+    const result = await signed(setup);
+    const { reply } = await askToSign(setup);
+
+    await setup.accounts.setHidden(setup.list[0]!.id, true);
+    await setup.provider.publish();
+    expect((await reply).error).toMatchObject({ code: 4001 });
+
+    await setup.accounts.setHidden(setup.list[0]!.id, false);
+    await setup.provider.publish();
+    expect((await submit(setup, result.signedTransaction)).error).toMatchObject(
+      { code: 4100 },
+    );
+  });
+
+  it("retires signatures when the site disconnects", async () => {
+    const setup = await connected();
+    const result = await signed(setup);
+    await setup.page.request({ method: "disconnect" });
+    await setup.connections.grant("futurenet", ORIGIN, [
+      setup.list[0]!.address,
+    ]);
+    expect((await submit(setup, result.signedTransaction)).error).toMatchObject(
+      { code: 4100 },
+    );
+  });
+
+  it("reports a refused transaction, and uses its approval anyway", async () => {
+    const setup = await connected();
+    const result = await signed(setup);
+    setup.rpc.sendTransaction.mockRejectedValueOnce(
+      new NativeRpcError(
+        new JsonRpcError(-32050, "scheduler admission failed"),
+        "sendTransaction",
+      ),
+    );
+    const failed = await submit(setup, result.signedTransaction);
+    expect(failed.error).toMatchObject({
+      code: -32603,
+      message: expect.stringContaining("refused"),
+    });
+    expect((await submit(setup, result.signedTransaction)).error).toMatchObject(
+      { code: 4100 },
+    );
   });
 });

@@ -14,6 +14,7 @@ import { createProvider } from "./provider";
 import { createRouter } from "./router";
 import { createSession } from "./session";
 import { createSettings } from "./settings";
+import { createSignedApprovals } from "./signatures";
 import { createStore } from "./store";
 
 /**
@@ -38,6 +39,7 @@ export function startBackground() {
   const networks = createNetworks({ store, session, onPinLearned: broadcast });
   const connections = createConnections({ store });
   const approvals = createApprovals();
+  const signatures = createSignedApprovals({ store });
   const provider = createProvider({
     store,
     session,
@@ -45,8 +47,17 @@ export function startBackground() {
     networks,
     connections,
     approvals,
+    signatures,
     ready: () => ready,
   });
+
+  const clearSignatures = () => {
+    signatures
+      .clear()
+      .catch((error: unknown) =>
+        console.error("Could not clear signed approvals", error),
+      );
+  };
 
   // Every change can change what sites see: tell open wallet pages, then
   // send connected sites their new sessions.
@@ -55,10 +66,15 @@ export function startBackground() {
     provider.publish().catch(() => undefined);
   };
   session.onLockChange(() => {
+    // Signatures never outlive the session that made them. Unlock clears
+    // them too, in case the clear at lock failed. Waiting requests survive
+    // an unlock: the approval window asks to unlock first.
+    clearSignatures();
     if (!session.isUnlocked()) approvals.endAll("The wallet locked");
     changed();
   });
   networks.onNetworkChange(() => {
+    clearSignatures();
     approvals.endAll("The network changed");
     changed();
   });

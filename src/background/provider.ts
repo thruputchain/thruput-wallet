@@ -1,12 +1,35 @@
+import { sha256 } from "@noble/hashes/sha2.js";
 import {
+  addressFromBase58,
+  Ed25519Signer,
+  fromHex0x,
+  hashFromBase58,
+  hashSignedTransaction,
+  NativeRpcError,
+  networkHash as toNetworkHash,
+  sendTransaction,
+  toBase58,
+  toHex0x,
+  type Transaction,
+} from "@thruputchain/client";
+import {
+  assertWalletTransaction,
   MAX_WALLET_ACCOUNTS,
   parseProviderRequest,
+  parseSignedTransactionHex,
+  parseTransactionHex,
+  verifySignTransactionResult,
   WalletProviderError,
   type ProviderRequest,
+  type SignTransactionResult,
   type WalletAccount as WireAccount,
   type WalletCapabilities,
   type WalletSession,
 } from "@thruputchain/client/provider";
+import {
+  serializeSignedTransaction,
+  signTransaction,
+} from "@thruputchain/client/transaction";
 import { browser, type Browser } from "wxt/browser";
 import {
   CHANGE_MESSAGE,
@@ -18,13 +41,14 @@ import {
   type ProviderErrorData,
 } from "@/shared/bridge";
 import { WalletError } from "@/shared/errors";
-import type { WalletAccount } from "@/shared/messages";
+import type { TransactionSummary, WalletAccount } from "@/shared/messages";
 import { MAX_BATCH_CALLS } from "@/shared/provider";
 import type { AccountsModule } from "./accounts";
 import type { ApprovalsModule } from "./approvals";
 import type { ConnectionsModule } from "./connections";
 import type { NetworksModule } from "./networks";
 import type { SessionModule } from "./session";
+import type { SignedApprovalsModule, SignedScope } from "./signatures";
 import type { Store } from "./store";
 
 /** A document that has used the wallet, so that it gets session changes. */
@@ -36,11 +60,11 @@ interface KnownDocument {
   lastSession: string | null;
 }
 
-/** Signing arrives with GH-723. Until then, batches are not offered. */
-const SIGNING_SUPPORTED = false;
-
 /** Documents are kept in `storage.session`, at most this many. */
 const MAX_DOCUMENTS = 256;
+
+/** A slow balance read must not hold up the approval window. */
+const BALANCE_TIMEOUT_MS = 5_000;
 
 export interface ProviderOptions {
   store: Store;
@@ -49,6 +73,7 @@ export interface ProviderOptions {
   networks: NetworksModule;
   connections: ConnectionsModule;
   approvals: ApprovalsModule;
+  signatures: SignedApprovalsModule;
   /** Resolves when storage has loaded. Ports can connect before that. */
   ready?: () => Promise<void>;
   /** Send a session change to a tab. Tests replace this. */
@@ -74,6 +99,7 @@ export function createProvider({
   networks,
   connections,
   approvals,
+  signatures,
   ready: loaded = () => Promise.resolve(),
   sendChange = (tabId, message) =>
     browser.tabs.sendMessage(tabId, message, { frameId: 0 }),
@@ -111,6 +137,62 @@ export function createProvider({
       .map((address) => visible.get(address))
       .filter((account) => account !== undefined)
       .slice(0, MAX_WALLET_ACCOUNTS);
+  }
+
+  /** Whether a site may still use an account on a network. */
+  function mayUse(origin: string, networkId: string, address: string) {
+    return (
+      networkId === networks.selected().id &&
+      connectedAccounts(origin).some((entry) => entry.address === address)
+    );
+  }
+
+  /**
+   * Check that a request names the current network and an account connected
+   * to the site, and return its scope.
+   */
+  async function scopeOf(
+    origin: string,
+    params: { account: string; networkHash: string },
+  ): Promise<{ account: WalletAccount; scope: SignedScope }> {
+    if (params.networkHash !== (await networkHash()))
+      throw new WalletProviderError(4901, "Wrong network");
+    const account = connectedAccounts(origin).find(
+      (entry) => entry.address === params.account,
+    );
+    if (!account)
+      throw new WalletProviderError(
+        4100,
+        "This account is not connected to this site",
+      );
+    return {
+      account,
+      scope: {
+        origin,
+        networkId: networks.selected().id,
+        networkHash: params.networkHash,
+        account: account.address,
+      },
+    };
+  }
+
+  /**
+   * End sign requests and signed approvals that a session change made
+   * invalid: a lock, a disconnect, an account change or a network change.
+   */
+  async function endStale() {
+    approvals.endWhere(
+      "The site's session changed",
+      (view) =>
+        view.kind === "sign" &&
+        !mayUse(view.origin, view.networkId, view.account),
+    );
+    const { networkHash: current } = networks.selected();
+    await signatures.retire(
+      (approval) =>
+        approval.networkHash !== current ||
+        !mayUse(approval.origin, approval.networkId, approval.account),
+    );
   }
 
   async function sessionFor(origin: string): Promise<WalletSession> {
@@ -162,6 +244,12 @@ export function createProvider({
    */
   function publish(): Promise<void> {
     return inOrder(async () => {
+      try {
+        await endStale();
+      } catch (error) {
+        // Submission checks the scope again, so a stale approval stays unusable.
+        console.error("Could not retire old approvals", error);
+      }
       const known = documents.get();
       if (known.length === 0) return;
       let hash: string;
@@ -230,6 +318,7 @@ export function createProvider({
     request: ProviderRequest,
     origin: string,
     documentId: string,
+    isOpen: () => boolean,
   ): Promise<unknown> {
     switch (request.method) {
       case "getSession":
@@ -277,32 +366,150 @@ export function createProvider({
         return null;
 
       case "getCapabilities": {
-        const { account, networkHash: requested } = request.params;
-        if (requested !== (await networkHash()))
-          throw new WalletProviderError(4901, "Wrong network");
-        if (
-          !connectedAccounts(origin).some((entry) => entry.address === account)
-        )
-          throw new WalletProviderError(
-            4100,
-            "This account is not connected to this site",
-          );
-        // Batches need signing, which comes in a later version.
+        const { scope } = await scopeOf(origin, request.params);
         const capabilities: WalletCapabilities = {
-          account,
-          networkHash: requested,
-          atomicBatch: SIGNING_SUPPORTED ? { maxCalls: MAX_BATCH_CALLS } : null,
+          account: scope.account,
+          networkHash: scope.networkHash,
+          atomicBatch: { maxCalls: MAX_BATCH_CALLS },
         };
         return capabilities;
       }
 
       case "signTransaction":
+        return signRequest(origin, documentId, request.params, isOpen);
+
       case "submitTransaction":
-        throw new WalletProviderError(
-          4200,
-          "This wallet version cannot sign transactions yet",
-        );
+        return submit(origin, request.params);
     }
+  }
+
+  /** Show the transaction to the user, and sign it if they approve. */
+  async function signRequest(
+    origin: string,
+    documentId: string,
+    params: { account: string; networkHash: string; transaction: string },
+    isOpen: () => boolean,
+  ): Promise<SignTransactionResult> {
+    // A lock, an unlock or a network change starts a new epoch. Signing
+    // stops if any of them happens before it ends.
+    const started = session.epoch();
+    const assertCurrent = () => {
+      try {
+        session.assertEpoch(started);
+      } catch (error) {
+        throw toProviderError(error);
+      }
+    };
+    const { account, scope } = await scopeOf(origin, params);
+    // The parser enforces the size limit that leaves room for the signature.
+    const transaction = parseTransactionHex(params.transaction);
+    assertWalletTransaction(transaction, toWire(account));
+    const summary = await summarize(transaction, params.transaction, account);
+    // The page or the session can change while the wallet reads the balance.
+    if (!isOpen()) throw new WalletProviderError(4900, "The page closed");
+    assertCurrent();
+    await approvals.requestSign({
+      origin,
+      documentId,
+      networkId: scope.networkId,
+      account: account.address,
+      transaction: summary,
+    });
+    assertCurrent();
+    // The site can lose the account, for example by a disconnect.
+    await scopeOf(origin, params);
+    const result = await sign(account, transaction, params);
+    // Before the write, so that an approval never outlives a lock that
+    // cleared the others; after it, so that the site never gets a signature
+    // from an ended session.
+    assertCurrent();
+    await signatures.add(scope, result);
+    assertCurrent();
+    return result;
+  }
+
+  async function sign(
+    account: WalletAccount,
+    transaction: Transaction,
+    params: { networkHash: string; transaction: string },
+  ): Promise<SignTransactionResult> {
+    const seed = await accounts.seedFor(account.id);
+    let signed;
+    try {
+      signed = await signTransaction(
+        transaction,
+        [{ signer: Ed25519Signer.fromSeed(seed), publicKeyId: 0n }],
+        toNetworkHash(hashFromBase58(params.networkHash)),
+      );
+    } finally {
+      seed.fill(0);
+    }
+    // Check the result as an app would, so that a wallet bug can never hand
+    // out a signature that differs from what the user approved.
+    return verifySignTransactionResult(
+      {
+        signedTransaction: toHex0x(serializeSignedTransaction(signed)),
+        hash: toBase58(hashSignedTransaction(signed)),
+      },
+      params.transaction,
+      toWire(account),
+      params.networkHash,
+    );
+  }
+
+  /** What the approval window shows about a transaction. */
+  async function summarize(
+    transaction: Transaction,
+    hex: string,
+    account: WalletAccount,
+  ): Promise<TransactionSummary> {
+    return {
+      // The transaction hash is the SHA-256 of its unsigned bytes.
+      hash: toBase58(sha256(fromHex0x(hex))),
+      computeLimit: transaction.invocation.gas_limit.toString(),
+      freeBalance: await freeBalance(account.address),
+      expiryHeight: transaction.uniquifier.block_expiry_height.toString(),
+    };
+  }
+
+  /** The account's free native balance in base units, or null if unknown. */
+  async function freeBalance(address: string): Promise<string | null> {
+    try {
+      const client = await networks.client();
+      const { rawBalance } = await client.getBalance(
+        { address: addressFromBase58(address) },
+        { signal: AbortSignal.timeout(BALANCE_TIMEOUT_MS) },
+      );
+      return rawBalance.toString();
+    } catch {
+      return null;
+    }
+  }
+
+  /** Broadcast signed bytes that the user approved for this site, once. */
+  async function submit(
+    origin: string,
+    params: { account: string; networkHash: string; signedTransaction: string },
+  ): Promise<{ hash: string }> {
+    const { scope } = await scopeOf(origin, params);
+    const approval = await signatures.take(scope, params.signedTransaction);
+    if (!approval)
+      throw new WalletProviderError(
+        4100,
+        "The wallet has no unused approval for this transaction",
+      );
+    const started = session.epoch();
+    try {
+      const client = await networks.client();
+      session.assertEpoch(started);
+      await sendTransaction(
+        client,
+        parseSignedTransactionHex(params.signedTransaction),
+      );
+    } catch (error) {
+      throw submissionError(error);
+    }
+    return { hash: approval.hash };
   }
 
   /** End a site's permission on every network, and its waiting requests. */
@@ -357,6 +564,7 @@ export function createProvider({
             parseProviderRequest(message.request),
             origin,
             document,
+            () => !closed,
           );
         })
         .then(
@@ -436,6 +644,25 @@ function toProviderError(error: unknown): WalletProviderError {
     }
   }
   return new WalletProviderError(-32603, "The wallet failed");
+}
+
+/**
+ * The error for a failed submission. The SDK reports a refusal that it is
+ * sure of as an RPC error. Any other failure after the send started may still
+ * have reached the network.
+ */
+function submissionError(error: unknown): WalletProviderError {
+  if (error instanceof WalletProviderError || error instanceof WalletError)
+    return toProviderError(error);
+  if (error instanceof NativeRpcError)
+    return new WalletProviderError(
+      -32603,
+      `The network refused the transaction: ${error.rpcMessage.slice(0, 256)}`,
+    );
+  return new WalletProviderError(
+    -32603,
+    "The wallet could not confirm the submission. Check the transaction hash before you try again.",
+  );
 }
 
 function toErrorData(error: unknown): ProviderErrorData {
