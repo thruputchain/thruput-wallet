@@ -120,6 +120,35 @@ describe("key replacement", () => {
   });
 });
 
+describe("network epochs", () => {
+  it("do not cancel a key replacement", async () => {
+    const { session } = await startSession();
+    await session.unlock(KEY);
+    const next = new Uint8Array(32).fill(8);
+
+    const replacing = session.replaceKey(next);
+    session.advanceEpoch();
+    await replacing;
+
+    expect(session.vaultKey()).toEqual(next);
+  });
+});
+
+describe("queued updates across a network change", () => {
+  it("still restart the timer", async () => {
+    const { session } = await startSession();
+    await session.unlock(KEY);
+    time += 10 * MINUTE;
+
+    const restarting = session.restartTimer();
+    session.advanceEpoch();
+    await restarting;
+
+    time += 10 * MINUTE;
+    expect(session.isUnlocked()).toBe(true);
+  });
+});
+
 describe("epochs", () => {
   it("stops work that started before a lock", async () => {
     const { session } = await startSession();

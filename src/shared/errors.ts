@@ -6,6 +6,7 @@ export type WalletErrorCode =
   | "forbidden"
   | "unknownOperation"
   | "unavailable"
+  | "networkChanged"
   | "internal";
 
 /** An expected wallet failure. Its code and message are safe to show in the UI. */
