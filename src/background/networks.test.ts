@@ -110,6 +110,19 @@ describe("built-in networks", () => {
     expect(after.networks.selected().networkHash).toBe(HASH_A);
   });
 
+  it("reports the first saved Futurenet hash, once", async () => {
+    const store = createStore();
+    const settings = createSettings(store);
+    const session = createSession({ store, settings });
+    const onPinLearned = vi.fn();
+    const networks = createNetworks({ store, session, connect, onPinLearned });
+    await store.load();
+
+    await networks.status();
+    await networks.status();
+    expect(onPinLearned).toHaveBeenCalledOnce();
+  });
+
   it("reuses one connection per network and pin", async () => {
     const { networks } = await start();
     await networks.client();

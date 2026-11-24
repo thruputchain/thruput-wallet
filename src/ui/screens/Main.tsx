@@ -6,7 +6,14 @@ import {
   LockClosedIcon,
 } from "@heroicons/react/16/solid";
 import { useQuery } from "@tanstack/react-query";
-import { useId, useState, type ComponentType, type SVGProps } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ComponentType,
+  type SVGProps,
+} from "react";
 import { browser } from "wxt/browser";
 import type { WalletNetwork } from "@/shared/messages";
 import { callWallet } from "@/shared/wallet";
@@ -32,10 +39,20 @@ const TABS: {
 /** The unlocked wallet: header, the current tab, and the tab bar. */
 export function Main({ inTab }: { inTab: boolean }) {
   const [tab, setTab] = useState<Tab>("home");
+  const content = useRef<HTMLElement>(null);
+  const tabChanged = useRef(false);
+
+  // After the user picks a tab, move focus to the new screen's title, as a
+  // page change in Settings does.
+  useEffect(() => {
+    if (!tabChanged.current) return;
+    content.current?.querySelector<HTMLElement>("h1")?.focus();
+  }, [tab]);
+
   return (
     <div className="flex flex-1 flex-col">
       <Header inTab={inTab} />
-      <main className="grid flex-1 content-start gap-5 p-4">
+      <main ref={content} className="grid flex-1 content-start gap-5 p-4">
         <NetworkStatusNotice />
         {tab === "home" && <Home />}
         {tab === "activity" && <Activity />}
@@ -51,7 +68,10 @@ export function Main({ inTab }: { inTab: boolean }) {
               <button
                 type="button"
                 aria-current={tab === id ? "page" : undefined}
-                onClick={() => setTab(id)}
+                onClick={() => {
+                  tabChanged.current = true;
+                  setTab(id);
+                }}
                 className="flex w-full flex-col items-center gap-0.5 rounded-md py-1.5 text-xs/4 font-medium text-muted-foreground hover:text-foreground aria-[current=page]:bg-surface aria-[current=page]:text-foreground"
               >
                 <Icon aria-hidden="true" className="size-4 fill-current" />
@@ -218,7 +238,8 @@ function Home() {
       <div className="grid gap-1">
         <h1
           id={titleId}
-          className="text-lg font-semibold text-balance text-foreground"
+          tabIndex={-1}
+          className="text-lg font-semibold text-balance text-foreground focus-visible:outline-none"
         >
           {account.name}
         </h1>
@@ -237,7 +258,8 @@ function Activity() {
     <section className="grid gap-4" aria-labelledby={titleId}>
       <h1
         id={titleId}
-        className="text-lg font-semibold text-balance text-foreground"
+        tabIndex={-1}
+        className="text-lg font-semibold text-balance text-foreground focus-visible:outline-none"
       >
         Activity
       </h1>

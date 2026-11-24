@@ -21,11 +21,6 @@ import { createStore } from "./store";
  * which reads storage, before it does anything.
  */
 export function startBackground() {
-  const store = createStore();
-  const settings = createSettings(store);
-  const session = createSession({ store, settings });
-  const accounts = createAccounts({ store, session });
-  const networks = createNetworks({ store, session });
   // Open wallet pages read the new state after any change: one made by
   // another page, or by the background itself, such as auto-lock.
   const broadcast = () => {
@@ -33,6 +28,11 @@ export function startBackground() {
       // No wallet page is open.
     });
   };
+  const store = createStore();
+  const settings = createSettings(store);
+  const session = createSession({ store, settings });
+  const accounts = createAccounts({ store, session });
+  const networks = createNetworks({ store, session, onPinLearned: broadcast });
   session.onLockChange(broadcast);
 
   const route = createRouter({

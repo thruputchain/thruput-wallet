@@ -73,6 +73,8 @@ export interface NetworksOptions {
   /** Connect to an RPC. Tests replace this. */
   connect?: typeof connectRpc;
   now?: () => number;
+  /** Called when the first Futurenet hash is saved, outside a UI change. */
+  onPinLearned?: () => void;
 }
 
 /** What the wallet learns from an RPC endpoint. */
@@ -123,6 +125,7 @@ export function createNetworks({
   session,
   connect = connectRpc,
   now = Date.now,
+  onPinLearned,
 }: NetworksOptions) {
   const state = store.item<NetworksState>("local", "networks", INITIAL);
   const clients = new Map<
@@ -238,6 +241,7 @@ export function createNetworks({
       });
       // Another call may have pinned a different hash first.
       pin = state.get().pins[network.id] ?? null;
+      if (pin === identity.networkHash) onPinLearned?.();
     }
     if (identity.networkHash !== pin) {
       // Drop the cached client, so that the next use fails the pin check.

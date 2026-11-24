@@ -17,7 +17,8 @@ type Step =
   | { name: "welcome" }
   | { name: "show"; mnemonic: string }
   | { name: "confirm"; mnemonic: string }
-  | { name: "restore" }
+  /** `phrase` is what the user typed, kept when they come back to fix it. */
+  | { name: "restore"; phrase?: string }
   | { name: "password"; mnemonic: string; back: Step };
 
 type Start = "create" | "restore";
@@ -95,9 +96,14 @@ export function Onboarding({ inTab }: { inTab: boolean }) {
     case "restore":
       return (
         <RestorePhrase
+          initialPhrase={step.phrase ?? ""}
           onBack={() => setStep({ name: "welcome" })}
           onNext={(mnemonic) =>
-            setStep({ name: "password", mnemonic, back: step })
+            setStep({
+              name: "password",
+              mnemonic,
+              back: { name: "restore", phrase: mnemonic },
+            })
           }
         />
       );
@@ -272,13 +278,15 @@ function ConfirmPhrase({
 }
 
 function RestorePhrase({
+  initialPhrase,
   onBack,
   onNext,
 }: {
+  initialPhrase: string;
   onBack: () => void;
   onNext: (mnemonic: string) => void;
 }) {
-  const [phrase, setPhrase] = useState("");
+  const [phrase, setPhrase] = useState(initialPhrase);
   const wordCount =
     phrase.trim() === "" ? 0 : phrase.trim().split(/\s+/).length;
   return (
