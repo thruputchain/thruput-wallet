@@ -50,8 +50,10 @@ export function useWalletEvents() {
   const queryClient = useQueryClient();
   useEffect(() => {
     const listener = (message: unknown) => {
+      // Any change can change any wallet query: the state, connected
+      // sites, network status.
       if (isWalletEvent(message))
-        void queryClient.invalidateQueries({ queryKey: stateKey });
+        void queryClient.invalidateQueries({ queryKey: ["wallet"] });
     };
     browser.runtime.onMessage.addListener(listener);
     return () => browser.runtime.onMessage.removeListener(listener);

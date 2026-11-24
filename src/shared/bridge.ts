@@ -55,7 +55,11 @@ export type ContentMessage =
 
 /** Content script to background, on the port. The first message is `hello`. */
 export type PortRequest =
-  | { type: "hello"; documentId: string }
+  /**
+   * `restored` is true when a page that used the wallet comes back from the
+   * back-forward cache. The background then sends it the current session.
+   */
+  | { type: "hello"; documentId: string; restored?: boolean }
   | { type: "request"; id: string; request: unknown };
 
 /** Background to content script, on the port. */

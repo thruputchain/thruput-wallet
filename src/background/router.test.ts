@@ -85,11 +85,13 @@ describe("router", () => {
     expect(beforeHandle).not.toHaveBeenCalled();
   });
 
-  it("does not count polling as activity", async () => {
+  it("counts only user actions as activity, not reads that pages make on their own", async () => {
     const { route, beforeHandle } = setup();
     await route(createUiRequest("getNetworkStatus", {}), walletPage());
-    expect(beforeHandle).not.toHaveBeenCalled();
     await route(createUiRequest("getState", undefined), walletPage());
+    await route(createUiRequest("getApproval", { id: "x" }), walletPage());
+    expect(beforeHandle).not.toHaveBeenCalled();
+    await route(createUiRequest("lock", undefined), walletPage());
     expect(beforeHandle).toHaveBeenCalledOnce();
   });
 

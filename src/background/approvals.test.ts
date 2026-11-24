@@ -150,4 +150,18 @@ describe("approvals", () => {
     await expect(decision).rejects.toMatchObject({ code: 4001 });
     await vi.waitFor(() => expect(closeWindow).toHaveBeenCalledWith(42));
   });
+
+  it("counts timed-out requests toward the cooldown", async () => {
+    vi.useFakeTimers();
+    const approvals = setup();
+    for (let i = 0; i < 2; i++) {
+      const decision = approvals.requestConnect(request());
+      const settled = expect(decision).rejects.toMatchObject({ code: 4001 });
+      await vi.advanceTimersByTimeAsync(APPROVAL_TIMEOUT_MS);
+      await settled;
+    }
+    await expect(approvals.requestConnect(request())).rejects.toMatchObject({
+      code: 4001,
+    });
+  });
 });

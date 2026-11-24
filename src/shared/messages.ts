@@ -178,9 +178,12 @@ export const READ_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
 
 /**
  * Operations that do not count as user activity, because pages call them on
- * a timer. They never delay auto-lock.
+ * their own: on a timer, on open, or on focus. They never delay auto-lock.
  */
 export const PASSIVE_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
+  // Pages read the state when they open or get focus, including approval
+  // windows that a site opens. Only user actions delay auto-lock.
+  "getState",
   "getNetworkStatus",
   "getApproval",
 ]);

@@ -36,11 +36,15 @@ export default defineContentScript({
     const fail = (id: string, error: ProviderErrorData) =>
       post({ channel: CONTENT_CHANNEL, id, error });
 
-    function connect(): Browser.runtime.Port {
+    function connect(restored = false): Browser.runtime.Port {
       if (port) return port;
       used = true;
       const next = browser.runtime.connect({ name: PORT_NAME });
-      next.postMessage({ type: "hello", documentId } satisfies PortRequest);
+      next.postMessage({
+        type: "hello",
+        documentId,
+        restored,
+      } satisfies PortRequest);
       next.onMessage.addListener((reply: PortReply) => {
         if (!isBridgeId(reply?.id) || !pending.delete(reply.id)) return;
         post({ channel: CONTENT_CHANNEL, ...reply });
@@ -83,7 +87,7 @@ export default defineContentScript({
     // A page restored from the back-forward cache lost its port. Connect
     // again if it used the wallet, so that it gets session changes.
     window.addEventListener("pageshow", (event) => {
-      if (event.persisted && used && !port) connect();
+      if (event.persisted && used && !port) connect(true);
     });
 
     browser.runtime.onMessage.addListener(

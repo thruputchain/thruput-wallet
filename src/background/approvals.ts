@@ -130,7 +130,9 @@ export function createApprovals({
           resolve: onApprove,
           reject: onEnd,
           timer: setTimeout(
-            () => reject(id, "The request timed out"),
+            // An ignored request counts as turned down, so a site cannot
+            // reopen the window forever by letting requests time out.
+            () => reject(id, "The request timed out", true),
             APPROVAL_TIMEOUT_MS,
           ),
         });

@@ -90,6 +90,7 @@ function openPort(
   provider: Setup["provider"],
   events: string[],
   sender: Partial<Browser.runtime.MessageSender> = {},
+  hello: { documentId?: string; restored?: boolean } = {},
 ) {
   const onMessage: ((message: PortRequest) => void)[] = [];
   const onDisconnect: (() => void)[] = [];
@@ -115,11 +116,18 @@ function openPort(
   } as unknown as Browser.runtime.Port;
   provider.onConnect(port);
   const send = (message: PortRequest) => onMessage.forEach((fn) => fn(message));
-  send({ type: "hello", documentId: crypto.randomUUID() });
+  send({
+    type: "hello",
+    documentId: hello.documentId ?? crypto.randomUUID(),
+    restored: hello.restored ?? false,
+  });
   let counter = 0;
   return {
     port,
     close: () => onDisconnect.forEach((fn) => fn()),
+    /** Send a request without waiting. */
+    send,
+    replies,
     /** Send a request and wait for its reply. */
     async request(request: unknown): Promise<PortReply> {
       const id = `${++counter}${crypto.randomUUID().slice(1)}`;
@@ -378,5 +386,71 @@ describe("provider", () => {
     await setup.provider.publish();
     await setup.provider.publish();
     expect(setup.sendChange).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends a page back from the back-forward cache the session it missed", async () => {
+    const setup = await start();
+    const documentId = crypto.randomUUID();
+    const page = openPort(setup.provider, setup.events, {}, { documentId });
+    await page.request({ method: "getSession" });
+    page.close();
+
+    await setup.connections.grant("futurenet", ORIGIN, [
+      setup.accounts.list()[0]!.address,
+    ]);
+    setup.sendChange.mockResolvedValueOnce(false); // The cached page cannot answer.
+    await setup.provider.publish();
+    setup.sendChange.mockClear();
+
+    openPort(setup.provider, setup.events, {}, { documentId, restored: true });
+    await vi.waitFor(() => expect(setup.sendChange).toHaveBeenCalledOnce());
+    expect(setup.sendChange.mock.calls[0]![1].session.accounts).toHaveLength(1);
+  });
+
+  it("does not open an approval for a page that closed before its request ran", async () => {
+    const store = createStore();
+    const settings = createSettings(store);
+    const session = createSession({ store, settings });
+    const accounts = createAccounts({ store, session, iterations: 1_000 });
+    const networks = createNetworks({
+      store,
+      session,
+      connect: async () => ({
+        client: {} as CoreThruputClient,
+        networkHash: HASH,
+        readNetworkHash: async () => HASH,
+      }),
+    });
+    const connections = createConnections({ store });
+    const openWindow = vi.fn(async () => 1);
+    const approvals = createApprovals({
+      openWindow,
+      closeWindow: async () => {},
+    });
+    let load!: () => void;
+    const loaded = new Promise<void>((resolve) => (load = resolve));
+    const provider = createProvider({
+      store,
+      session,
+      accounts,
+      networks,
+      connections,
+      approvals,
+      ready: () => loaded,
+      sendChange: async () => true,
+    });
+    await store.load();
+
+    const page = openPort(provider, []);
+    page.send({
+      type: "request",
+      id: crypto.randomUUID(),
+      request: { method: "connect" },
+    });
+    page.close();
+    load();
+    await vi.waitFor(() => expect(page.replies).toHaveLength(1));
+    expect(page.replies[0]!.error).toMatchObject({ code: 4900 });
+    expect(openWindow).not.toHaveBeenCalled();
   });
 });

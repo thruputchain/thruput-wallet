@@ -198,14 +198,20 @@ export function createProvider({
     });
   }
 
+  /**
+   * Register a document, keeping the session it last saw if it was known: a
+   * port also reconnects after the background idles.
+   */
   async function remember(document: Omit<KnownDocument, "lastSession">) {
     await documents.update((draft) => {
-      const others = draft.filter(
-        (entry) => entry.documentId !== document.documentId,
+      const known = draft.find(
+        (entry) => entry.documentId === document.documentId,
       );
-      return [...others, { ...document, lastSession: null }].slice(
-        -MAX_DOCUMENTS,
-      );
+      const others = draft.filter((entry) => entry !== known);
+      return [
+        ...others,
+        { ...document, lastSession: known?.lastSession ?? null },
+      ].slice(-MAX_DOCUMENTS);
     });
   }
 
@@ -316,6 +322,7 @@ export function createProvider({
       return;
     }
     let documentId: string | undefined;
+    let closed = false;
     // Listeners attach now, so that no early message is lost; work waits
     // for storage, then for this document's registration.
     let ready = loaded();
@@ -329,6 +336,10 @@ export function createProvider({
         documentId = message.documentId;
         const registered = { documentId, tabId, origin };
         ready = ready.then(() => remember(registered));
+        // A page back from the back-forward cache may have missed changes.
+        // Publication sends it the current session if it differs.
+        if (message.restored === true)
+          void ready.then(() => publish()).catch(() => undefined);
         return;
       }
       if (message?.type !== "request" || !isBridgeId(message.id)) return;
@@ -339,9 +350,15 @@ export function createProvider({
       const { id } = message;
       const document = documentId;
       void ready
-        .then(() =>
-          handle(parseProviderRequest(message.request), origin, document),
-        )
+        .then(() => {
+          // The page went away while this request waited for storage.
+          if (closed) throw new WalletProviderError(4900, "The page closed");
+          return handle(
+            parseProviderRequest(message.request),
+            origin,
+            document,
+          );
+        })
         .then(
           (result) => reply(port, { id, result }),
           (error: unknown) => reply(port, { id, error: toErrorData(error) }),
@@ -353,6 +370,7 @@ export function createProvider({
     // cache or the background idles. Publication drops documents that are
     // really gone.
     port.onDisconnect.addListener(() => {
+      closed = true;
       if (documentId !== undefined) approvals.endDocument(documentId);
     });
   }
