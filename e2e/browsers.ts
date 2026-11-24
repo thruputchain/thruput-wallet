@@ -59,10 +59,18 @@ async function launchChromium(): Promise<WalletBrowser> {
       ],
     },
   );
-  const worker =
-    context.serviceWorkers()[0] ??
-    (await context.waitForEvent("serviceworker"));
-  const extensionId = new URL(worker.url()).host;
+  let extensionId: string;
+  try {
+    const worker =
+      context.serviceWorkers()[0] ??
+      (await context.waitForEvent("serviceworker"));
+    extensionId = new URL(worker.url()).host;
+  } catch (error) {
+    // The caller gets no browser to close, so close it here.
+    await context.close();
+    rmSync(profile, { recursive: true, force: true });
+    throw error;
+  }
 
   const wrapPage = (page: PwPage): Page => ({
     url: async () => page.url(),
@@ -124,6 +132,8 @@ async function launchFirefox(): Promise<WalletBrowser> {
   // to touch them unless system access is on. This affects only the
   // throwaway test profile.
   process.env.MOZ_REMOTE_ALLOW_SYSTEM_ACCESS = "1";
+  // Find the package first, so a missing build never starts Firefox.
+  const addon = firefoxPackage();
   const options = new firefox.Options()
     .addArguments("-headless")
     .setPreference(
@@ -137,10 +147,13 @@ async function launchFirefox(): Promise<WalletBrowser> {
       new firefox.ServiceBuilder().addArguments("--allow-system-access"),
     )
     .build();
-  await (driver as unknown as firefox.Driver).installAddon(
-    firefoxPackage(),
-    true,
-  );
+  try {
+    await (driver as unknown as firefox.Driver).installAddon(addon, true);
+  } catch (error) {
+    // The caller gets no browser to close, so close it here.
+    await driver.quit();
+    throw error;
+  }
 
   // WebDriver acts on one window at a time: switch before each action.
   const wrapWindow = (handle: string): Page => {

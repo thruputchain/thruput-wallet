@@ -51,9 +51,14 @@ describe(`connect (${BROWSER})`, () => {
   });
 
   afterAll(async () => {
-    await browser?.close();
-    dappServer?.close();
-    await node?.stop();
+    // Try every cleanup, even when one fails.
+    const results = await Promise.allSettled([
+      browser?.close(),
+      Promise.resolve(dappServer?.close()),
+      node?.stop(),
+    ]);
+    for (const result of results)
+      if (result.status === "rejected") throw result.reason;
   });
 
   it("connects a @thruputchain/react dapp through the approval window", async () => {
