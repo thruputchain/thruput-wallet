@@ -88,10 +88,48 @@ export interface OperationOutputs {
   decideApproval: null;
   listConnections: SiteConnection[];
   revokeConnection: WalletState;
+  getPortfolio: Portfolio;
+  addToken: WalletToken;
+  removeToken: null;
+  requestAirdrop: AirdropResult;
   listTransactions: WalletTransaction[];
   resendTransaction: null;
   stopTransaction: null;
   clearTransactions: null;
+}
+
+/** A token that the user tracks on a network. Its metadata is not verified. */
+export interface WalletToken {
+  /** Contract address, base58. */
+  address: string;
+  symbol: string;
+  name: string | null;
+  decimals: number;
+}
+
+/** What the selected account holds on the selected network. */
+export interface Portfolio {
+  /** The account address, base58. */
+  account: string;
+  /** The native balance in base units, a decimal string. Null if unknown. */
+  native: string | null;
+  tokens: (WalletToken & {
+    /** The balance in base units, a decimal string. Null if unknown. */
+    balance: string | null;
+  })[];
+  /** Whether the network has a test-token faucet. */
+  faucet: boolean;
+  /**
+   * Whether a faucet request for this account has no known outcome yet. The
+   * next request finishes it, and cannot fund twice.
+   */
+  airdropUnfinished: boolean;
+}
+
+/** The outcome of a faucet request. */
+export interface AirdropResult {
+  /** The amount received, in native base units, a decimal string. */
+  amount: string;
 }
 
 /** Where a transaction is. Only `pending` can still change. */
@@ -283,6 +321,10 @@ export const operations = {
   }),
   listConnections: v.undefined(),
   revokeConnection: v.strictObject({ origin: text(2048) }),
+  getPortfolio: v.undefined(),
+  addToken: v.strictObject({ address: text(128) }),
+  removeToken: v.strictObject({ address: text(64) }),
+  requestAirdrop: v.undefined(),
   listTransactions: v.undefined(),
   resendTransaction: v.strictObject({ hash }),
   stopTransaction: v.strictObject({ hash }),
@@ -301,6 +343,7 @@ export const READ_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "exportAccountSecret",
   "getApproval",
   "listConnections",
+  "getPortfolio",
   "listTransactions",
 ]);
 
@@ -314,6 +357,7 @@ export const PASSIVE_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "getState",
   "getNetworkStatus",
   "getApproval",
+  "getPortfolio",
   "listTransactions",
 ]);
 

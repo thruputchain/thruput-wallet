@@ -6,6 +6,7 @@ import {
   type UiResponse,
 } from "@/shared/messages";
 import { createAccounts } from "./accounts";
+import { createAirdrops } from "./airdrops";
 import { createApprovals } from "./approvals";
 import { createConnections } from "./connections";
 import { createHandlers } from "./handlers";
@@ -17,6 +18,7 @@ import { createSession } from "./session";
 import { createSettings } from "./settings";
 import { createSignedApprovals } from "./signatures";
 import { createStore } from "./store";
+import { createTokens } from "./tokens";
 import { createTransactions } from "./transactions";
 
 /**
@@ -43,6 +45,8 @@ export function startBackground() {
   const approvals = createApprovals();
   const signatures = createSignedApprovals({ store });
   const previews = createPreviews({ networks, accounts });
+  const tokens = createTokens({ store, networks });
+  const airdrops = createAirdrops({ store, networks });
   const transactions = createTransactions({
     store,
     networks,
@@ -92,6 +96,12 @@ export function startBackground() {
   });
   networks.onNetworkEnded((networkId) => {
     void connections.endNetwork(networkId).then(changed, changed);
+    for (const ended of [tokens, airdrops])
+      ended
+        .endNetwork(networkId)
+        .catch((error: unknown) =>
+          console.error("Could not end the network's data", error),
+        );
     transactions
       .endNetwork()
       .catch((error: unknown) =>
@@ -111,6 +121,8 @@ export function startBackground() {
       session,
       settings,
       transactions,
+      tokens,
+      airdrops,
     }),
     beforeHandle: session.touch,
     afterChange: changed,
