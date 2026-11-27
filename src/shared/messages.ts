@@ -94,7 +94,7 @@ export interface OperationOutputs {
   requestAirdrop: AirdropResult;
   abandonAirdrop: null;
   prepareSend: PreparedSend;
-  confirmSend: { hash: string };
+  confirmSend: SendResult;
   listTransactions: WalletTransaction[];
   resendTransaction: null;
   stopTransaction: null;
@@ -149,9 +149,22 @@ export interface PreparedSend {
   recipient: string;
   /** The amount with its symbol, such as "1.5 tUSDC". */
   amount: string;
+  /** The token's contract address, base58, or null for the native token. */
+  token: string | null;
   /** What the user should know, such as a storage deposit. */
   notes: string[];
   transaction: TransactionSummary;
+}
+
+/** A transfer that the wallet sent. */
+export interface SendResult {
+  /** Transaction hash, base58. */
+  hash: string;
+  /**
+   * False when the wallet cannot tell whether the transfer reached the
+   * network. Activity tracks it; check it before you send again.
+   */
+  confirmed: boolean;
 }
 
 /** The outcome of a faucet request. */

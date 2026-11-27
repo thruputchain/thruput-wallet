@@ -1,21 +1,34 @@
 import { useState, type FormEvent } from "react";
-import type { PreparedSend } from "@/shared/messages";
+import type { PreparedSend, SendResult } from "@/shared/messages";
 import { CopyButton } from "../components/Address";
 import { Button } from "../components/Button";
 import { Select, TextField } from "../components/Field";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
 import { TransactionReview } from "../components/TransactionReview";
+import { displayAddress } from "../format";
 import { usePortfolio } from "../portfolio";
 import { errorMessage, useLoadedState, useWalletAction } from "../wallet";
 
 const NATIVE = "native";
 
+interface Draft {
+  token: string;
+  recipient: string;
+  amount: string;
+}
+
 /** Send the native token or a tracked token: enter, review, then send. */
 export function Send({ onBack }: { onBack: () => void }) {
+  // The draft lives here, so going back from the review keeps it.
+  const [draft, setDraft] = useState<Draft>({
+    token: NATIVE,
+    recipient: "",
+    amount: "",
+  });
   const [prepared, setPrepared] = useState<PreparedSend | null>(null);
-  const [sent, setSent] = useState<string | null>(null);
-  if (sent) return <Sent hash={sent} onDone={onBack} />;
+  const [sent, setSent] = useState<SendResult | null>(null);
+  if (sent) return <Sent result={sent} onDone={onBack} />;
   if (prepared)
     return (
       <Review
@@ -24,31 +37,50 @@ export function Send({ onBack }: { onBack: () => void }) {
         onSent={setSent}
       />
     );
-  return <SendForm onBack={onBack} onPrepared={setPrepared} />;
+  return (
+    <SendForm
+      draft={draft}
+      onChange={setDraft}
+      onBack={onBack}
+      onPrepared={setPrepared}
+    />
+  );
 }
 
 function SendForm({
+  draft,
+  onChange,
   onBack,
   onPrepared,
 }: {
+  draft: Draft;
+  onChange: (draft: Draft) => void;
   onBack: () => void;
   onPrepared: (prepared: PreparedSend) => void;
 }) {
   const state = useLoadedState();
   const prepare = useWalletAction("prepareSend");
   const portfolio = usePortfolio();
-  const [token, setToken] = useState(NATIVE);
-  const [recipient, setRecipient] = useState("");
-  const [amount, setAmount] = useState("");
-  const edit = (change: () => void) => {
+  const tokens = portfolio.data?.tokens ?? [];
+  // A token from another network or account is not on offer here.
+  const token =
+    draft.token === NATIVE ||
+    tokens.some((entry) => entry.address === draft.token)
+      ? draft.token
+      : NATIVE;
+  const edit = (change: Partial<Draft>) => {
     prepare.reset();
-    change();
+    onChange({ ...draft, token, ...change });
   };
 
   function submit(event: FormEvent) {
     event.preventDefault();
     prepare.mutate(
-      { token: token === NATIVE ? null : token, recipient, amount },
+      {
+        token: token === NATIVE ? null : token,
+        recipient: draft.recipient,
+        amount: draft.amount,
+      },
       { onSuccess: onPrepared },
     );
   }
@@ -64,10 +96,10 @@ function SendForm({
           label="Token"
           name="token"
           value={token}
-          onChange={(event) => edit(() => setToken(event.target.value))}
+          onChange={(event) => edit({ token: event.target.value })}
         >
           <option value={NATIVE}>Native token</option>
-          {portfolio.data?.tokens.map((entry) => (
+          {tokens.map((entry) => (
             <option key={entry.address} value={entry.address}>
               {entry.symbol}
             </option>
@@ -79,8 +111,8 @@ function SendForm({
           spellCheck={false}
           autoCapitalize="none"
           placeholder="Z…"
-          value={recipient}
-          onChange={(event) => edit(() => setRecipient(event.target.value))}
+          value={draft.recipient}
+          onChange={(event) => edit({ recipient: event.target.value })}
         />
         <TextField
           label="Amount"
@@ -88,8 +120,8 @@ function SendForm({
           inputMode="decimal"
           autoComplete="off"
           placeholder="0.0"
-          value={amount}
-          onChange={(event) => edit(() => setAmount(event.target.value))}
+          value={draft.amount}
+          onChange={(event) => edit({ amount: event.target.value })}
         />
         {prepare.error && (
           <Notice tone="error">{errorMessage(prepare.error)}</Notice>
@@ -99,8 +131,8 @@ function SendForm({
             type="submit"
             variant="primary"
             disabled={
-              recipient.trim() === "" ||
-              amount.trim() === "" ||
+              draft.recipient.trim() === "" ||
+              draft.amount.trim() === "" ||
               prepare.isPending
             }
           >
@@ -119,7 +151,7 @@ function Review({
 }: {
   prepared: PreparedSend;
   onBack: () => void;
-  onSent: (hash: string) => void;
+  onSent: (result: SendResult) => void;
 }) {
   const state = useLoadedState();
   const confirm = useWalletAction("confirmSend");
@@ -141,6 +173,14 @@ function Review({
           {prepared.recipient}
         </p>
       </div>
+      {prepared.token && (
+        <div className="grid gap-0.5 text-sm/5">
+          <p className="text-muted-foreground">Token contract</p>
+          <p className="font-mono text-xs/4 break-all text-foreground">
+            {displayAddress(prepared.token)}
+          </p>
+        </div>
+      )}
       {prepared.notes.map((note) => (
         <Notice key={note}>{note}</Notice>
       ))}
@@ -161,10 +201,7 @@ function Review({
           variant="primary"
           disabled={confirm.isPending}
           onClick={() =>
-            confirm.mutate(
-              { id: prepared.id },
-              { onSuccess: ({ hash }) => onSent(hash) },
-            )
+            confirm.mutate({ id: prepared.id }, { onSuccess: onSent })
           }
         >
           {confirm.isPending ? "Sending…" : "Send"}
@@ -174,12 +211,18 @@ function Review({
   );
 }
 
-function Sent({ hash, onDone }: { hash: string; onDone: () => void }) {
+function Sent({ result, onDone }: { result: SendResult; onDone: () => void }) {
   return (
     <Page
-      title="Sent"
+      title={result.confirmed ? "Sent" : "Not confirmed"}
       description="The wallet tracks it in Activity until it commits."
     >
+      {!result.confirmed && (
+        <Notice tone="warning">
+          The wallet could not tell whether the network received this transfer.
+          Check it in Activity before you send again: it may still commit.
+        </Notice>
+      )}
       <div className="grid gap-0.5 text-sm/5">
         <p className="text-muted-foreground">Transaction hash</p>
         <div className="flex items-center gap-1">
@@ -187,9 +230,9 @@ function Sent({ hash, onDone }: { hash: string; onDone: () => void }) {
             className="min-w-0 font-mono text-xs/4 break-all text-foreground"
             data-testid="sent-hash"
           >
-            {hash}
+            {result.hash}
           </p>
-          <CopyButton text={hash} label="Copy transaction hash" />
+          <CopyButton text={result.hash} label="Copy transaction hash" />
         </div>
       </div>
       <div>

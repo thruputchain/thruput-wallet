@@ -8,7 +8,6 @@ import {
   WalletProviderError,
   type ProviderRequest,
   type SignTransactionResult,
-  type WalletAccount as WireAccount,
   type WalletCapabilities,
   type WalletSession,
 } from "@thruputchain/client/provider";
@@ -29,7 +28,7 @@ import type { ApprovalsModule } from "./approvals";
 import type { ConnectionsModule } from "./connections";
 import type { NetworksModule } from "./networks";
 import { summaryOf, type PreviewsModule } from "./previews";
-import { signFor } from "./signing";
+import { signFor, toWire } from "./signing";
 import type { SessionModule } from "./session";
 import {
   signedDigest,
@@ -622,10 +621,6 @@ export function trustedOrigin(
   // Chrome also reports `origin`; it must agree with the URL.
   if (sender.origin !== undefined && sender.origin !== url.origin) return null;
   return url.origin;
-}
-
-function toWire(account: WalletAccount): WireAccount {
-  return { address: account.address, publicKey: account.publicKey, nonce: "0" };
 }
 
 function reply(port: Browser.runtime.Port, message: PortReply) {

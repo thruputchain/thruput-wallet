@@ -10,6 +10,7 @@ import {
 import {
   verifySignTransactionResult,
   type SignTransactionResult,
+  type WalletAccount as WireAccount,
 } from "@thruputchain/client/provider";
 import {
   serializeSignedTransaction,
@@ -17,6 +18,11 @@ import {
 } from "@thruputchain/client/transaction";
 import type { WalletAccount } from "@/shared/messages";
 import type { AccountsModule } from "./accounts";
+
+/** An account as the provider contract shows it to apps. */
+export function toWire(account: WalletAccount): WireAccount {
+  return { address: account.address, publicKey: account.publicKey, nonce: "0" };
+}
 
 /**
  * Sign a transaction with an account's key, and check the result as an app
@@ -49,7 +55,7 @@ export async function signFor(
       hash: toBase58(hashSignedTransaction(signed)),
     },
     hex,
-    { address: account.address, publicKey: account.publicKey, nonce: "0" },
+    toWire(account),
     networkHash,
   );
 }

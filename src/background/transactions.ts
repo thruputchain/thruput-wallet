@@ -333,7 +333,7 @@ export function createTransactions({
       );
   }
 
-  return {
+  const api = {
     /**
      * Throw unless the wallet can save one more record. Call it before work
      * that cannot be undone, such as using an approval.
@@ -388,7 +388,7 @@ export function createTransactions({
     ): Promise<string> {
       let saved: { hash: string; created: boolean };
       try {
-        saved = await this.add(entry);
+        saved = await api.add(entry);
       } catch (error) {
         throw new TransactionNotSaved(error);
       }
@@ -398,7 +398,7 @@ export function createTransactions({
       try {
         beforeSend();
       } catch (error) {
-        if (created) await this.remove(hash).catch(() => undefined);
+        if (created) await api.remove(hash).catch(() => undefined);
         throw error;
       }
       try {
@@ -409,7 +409,9 @@ export function createTransactions({
       } catch (error) {
         const outcome = sendOutcome(error);
         if (outcome === "refused" || (outcome === "notSubmitted" && created))
-          await this.sendFailed(hash, outcome).catch(() => undefined);
+          await api
+            .sendFailed(hash, outcome, entry.origin)
+            .catch(() => undefined);
         throw error;
       } finally {
         void track();
@@ -418,7 +420,11 @@ export function createTransactions({
     },
 
     /** Record that the first send failed, from what the SDK knows. */
-    async sendFailed(hash: string, outcome: "notSubmitted" | "refused") {
+    async sendFailed(
+      hash: string,
+      outcome: "notSubmitted" | "refused",
+      origin = "",
+    ) {
       if (outcome === "notSubmitted") {
         // The bytes never left the wallet, and the caller said so.
         await item.update((draft) =>
@@ -428,8 +434,10 @@ export function createTransactions({
         );
         onChange();
       }
-      // The site holds the bytes and may send them itself, so a refused
-      // record stays until it has a receipt or expires.
+      // The wallet's own sends: no one else holds the bytes, so a refusal is
+      // final. A site may send its bytes itself, so its record stays until it
+      // has a receipt or expires.
+      else if (origin === "wallet") await finish(hash, "failed", NOTES.refused);
       else await patch(hash, () => ({ note: NOTES.refused }));
     },
 
@@ -508,6 +516,7 @@ export function createTransactions({
       if (name === TRANSACTIONS_ALARM) void track();
     },
   };
+  return api;
 }
 
 export type TransactionsModule = ReturnType<typeof createTransactions>;
@@ -558,7 +567,11 @@ export function sendFailureMessage(error: unknown): string {
  */
 function depositNote(status: RpcTransactionStatus): string | null {
   const failure =
-    "recentFailure" in status ? status.recentFailure?.cause : undefined;
+    "status" in status && status.status === "recentFailure"
+      ? status.cause
+      : "recentFailure" in status
+        ? status.recentFailure?.cause
+        : undefined;
   if (
     !failure ||
     !("kind" in failure) ||
@@ -566,7 +579,7 @@ function depositNote(status: RpcTransactionStatus): string | null {
     failure.conflict.code !== "insufficientFunds"
   )
     return null;
-  return `A block left this transaction out: ${addressToStrkey(failure.conflict.address as ContractAddress)} lacks the native tokens for a storage deposit. The wallet sends it again until it expires.`;
+  return `A block left this transaction out: ${addressToStrkey(failure.conflict.address as ContractAddress)} lacks the native tokens for a storage deposit.`;
 }
 
 /** A receipt's final state. A value this client does not know is `unknown`. */

@@ -4,6 +4,7 @@ import {
   deserializeSignedTransaction,
   hashFromBase58,
   hashSignedTransaction,
+  ThruputError,
   toBase58,
   type CoreThruputClient,
 } from "@thruputchain/client";
@@ -115,7 +116,15 @@ async function start() {
   const [account] = accounts.list();
   node.native.set(account!.address, 10n * ONE);
   node.native.set(RECIPIENT, ONE);
-  return { session, networks, tokens, transactions, sends, account: account! };
+  return {
+    session,
+    accounts,
+    networks,
+    tokens,
+    transactions,
+    sends,
+    account: account!,
+  };
 }
 
 const native = (amount: string, recipient = RECIPIENT) => ({
@@ -184,7 +193,7 @@ describe("sends", () => {
     );
     const prepared = await sends.prepare(native("1", fresh));
     expect(prepared.notes).toEqual([
-      expect.stringContaining("so it receives 0.9998766 native tokens"),
+      expect.stringContaining("so 0.9998766 native tokens is free to use"),
     ]);
   });
 
@@ -223,7 +232,9 @@ describe("sends", () => {
     const { sends, session } = await start();
     const prepared = await sends.prepare(native("1"));
     await session.lock();
-    await expect(sends.confirm(prepared.id)).rejects.toThrow();
+    await expect(sends.confirm(prepared.id)).rejects.toThrow(
+      "locked or changed",
+    );
     expect(node.sent).toEqual([]);
   });
 
@@ -231,18 +242,96 @@ describe("sends", () => {
     const { sends, networks } = await start();
     const prepared = await sends.prepare(native("1"));
     await networks.select("local");
-    await expect(sends.confirm(prepared.id)).rejects.toThrow();
+    await expect(sends.confirm(prepared.id)).rejects.toThrow(
+      "locked or changed",
+    );
     expect(node.sent).toEqual([]);
   });
 
-  it("explains a refused send", async () => {
-    const { sends } = await start();
+  it("returns the hash, unconfirmed, when it cannot tell whether the send arrived", async () => {
+    const { sends, transactions } = await start();
     const prepared = await sends.prepare(native("1"));
     node.client.sendTransaction.mockRejectedValueOnce(
       new Error("socket hang up"),
     );
-    await expect(sends.confirm(prepared.id)).rejects.toThrow(
-      "Check the transaction hash",
+    // The bytes may be on the network: no error that invites a second send.
+    expect(await sends.confirm(prepared.id)).toEqual({
+      hash: prepared.transaction.hash,
+      confirmed: false,
+    });
+    expect(transactions.list("futurenet")[0]).toMatchObject({
+      state: "pending",
+    });
+  });
+
+  it("explains a refused send, and ends its record", async () => {
+    const { sends, transactions } = await start();
+    const prepared = await sends.prepare(native("1"));
+    node.client.sendTransaction.mockRejectedValueOnce(
+      new ThruputError("nativeRpcError", "transaction rejected", {
+        context: { kind: "transactionRejected" } as never,
+      }),
     );
+    await expect(sends.confirm(prepared.id)).rejects.toThrow("refused");
+    expect(transactions.list("futurenet")[0]).toMatchObject({
+      state: "failed",
+    });
+  });
+
+  it("does not send when the record cannot be saved", async () => {
+    const { sends, transactions } = await start();
+    const prepared = await sends.prepare(native("1"));
+    vi.spyOn(transactions, "add").mockRejectedValueOnce(new Error("disk full"));
+    await expect(sends.confirm(prepared.id)).rejects.toThrow("could not save");
+    expect(node.sent).toEqual([]);
+  });
+
+  it("refuses a transfer that would expire before it could commit", async () => {
+    const { sends } = await start();
+    const prepared = await sends.prepare(native("1"));
+    const expiry = BigInt(prepared.transaction.expiryHeight);
+    node.client.getChainTip = async () => ({
+      blockHeight: expiry - 5n,
+      blockHash: new Uint8Array(32),
+    });
+    await expect(sends.confirm(prepared.id)).rejects.toThrow(
+      "expired while it waited",
+    );
+    expect(node.sent).toEqual([]);
+  });
+
+  it("keeps a review ready when another page confirms a stale one", async () => {
+    const { sends } = await start();
+    const prepared = await sends.prepare(native("1"));
+    await expect(sends.confirm("stale")).rejects.toThrow("no longer ready");
+    await expect(sends.confirm(prepared.id)).resolves.toMatchObject({
+      confirmed: true,
+    });
+  });
+
+  it("sends nothing after the account changes", async () => {
+    const { sends, accounts } = await start();
+    const prepared = await sends.prepare(native("1"));
+    await accounts.addAccount();
+    await expect(sends.confirm(prepared.id)).rejects.toThrow(
+      "The wallet changed",
+    );
+    expect(node.sent).toEqual([]);
+  });
+
+  it("refuses a token amount above the token balance", async () => {
+    const { sends, tokens } = await start();
+    actions.readViews.mockResolvedValueOnce({
+      stateBlockHeight: 1n,
+      results: [
+        { kind: "return", value: "tUSDC" },
+        { kind: "return", value: "Test USDC" },
+        { kind: "return", value: 6n },
+      ],
+    });
+    await tokens.add(TOKEN);
+    await expect(
+      sends.prepare({ token: TOKEN, recipient: RECIPIENT, amount: "1" }),
+    ).rejects.toThrow("Not enough tUSDC");
   });
 });

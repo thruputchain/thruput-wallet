@@ -22,6 +22,7 @@ import { WalletError } from "@/shared/errors";
 import type {
   PreparedSend,
   SendRequest,
+  SendResult,
   WalletAccount,
 } from "@/shared/messages";
 import { NATIVE_DECIMALS } from "@/shared/tokens";
@@ -33,6 +34,7 @@ import { signFor } from "./signing";
 import type { TokensModule } from "./tokens";
 import {
   sendFailureMessage,
+  sendOutcome,
   TransactionNotSaved,
   type TransactionsModule,
 } from "./transactions";
@@ -50,7 +52,9 @@ export const SEND_LIMITS = {
   token: { call: 500_000n, root: 1_000_000n },
 } as const;
 /** A prepared send waits this long for the user to confirm it. */
-const PREPARED_TTL_MS = 5 * 60_000;
+const PREPARED_TTL_MS = 2 * 60_000;
+/** Blocks left before expiry that a send needs to have a fair chance. */
+const EXPIRY_MARGIN = 10n;
 const NATIVE_SYMBOL = "native tokens";
 const NATIVE = toBase58(NATIVE_TOKEN_ADDRESS);
 
@@ -134,6 +138,8 @@ export function createSends({
       const network = networks.selected();
       if (network.networkHash === null)
         throw new WalletError("unavailable", "The network is not available");
+      // A full queue must fail before the review, not after it.
+      transactions.assertRoom(network.id, 0);
       const native = request.token === null;
       const token = native
         ? { address: NATIVE, symbol: NATIVE_SYMBOL, decimals: NATIVE_DECIMALS }
@@ -149,7 +155,7 @@ export function createSends({
       } catch {
         throw new WalletError(
           "invalidInput",
-          `Enter an amount with at most ${token.decimals} decimal places`,
+          `Enter a decimal amount, such as 1.5, with at most ${token.decimals} decimal places`,
         );
       }
       if (amount <= 0n)
@@ -182,14 +188,14 @@ export function createSends({
         const sender = addressFromBase58(account.address);
         [held, free, received] = await Promise.all([
           balanceOf(sender),
-          client.getBalance({ address: sender }).then((r) => r.rawBalance),
+          native
+            ? Promise.resolve(-1n)
+            : client.getBalance({ address: sender }).then((r) => r.rawBalance),
           balanceOf(recipient),
         ]);
+        if (native) free = held;
       } catch {
-        throw new WalletError(
-          "unavailable",
-          "Could not read the balances. Check the network and try again.",
-        );
+        throw unreachable();
       }
       if (amount > held)
         throw new WalletError(
@@ -206,20 +212,25 @@ export function createSends({
       const notes: string[] = [];
       if (received === 0n) {
         if (native) {
-          const costs = (await client.getChainConfig()).execution?.storageCosts;
+          const costs = await client
+            .getChainConfig()
+            .then((config) => config.execution?.storageCosts)
+            .catch(() => {
+              throw unreachable();
+            });
           if (costs === undefined)
             notes.push(
-              "This address holds no native tokens yet. Its first transfer pays a small storage deposit from the amount.",
+              "This address holds no native tokens yet. A small part of this first transfer stays locked as its storage deposit.",
             );
           else {
             const deposit = BigInt(costs.balanceCost);
             if (amount <= deposit)
               throw new WalletError(
                 "invalidInput",
-                `This address holds no native tokens yet. Its first transfer pays a storage deposit of ${showNative(deposit)}, so send more than that.`,
+                `This address holds no native tokens yet. ${showNative(deposit)} of its first transfer stays locked as a storage deposit, so send more than that.`,
               );
             notes.push(
-              `This address holds no native tokens yet. Its first transfer pays a storage deposit of ${showNative(deposit)}, so it receives ${showNative(amount - deposit)}.`,
+              `This address holds no native tokens yet. ${showNative(deposit)} of this first transfer stays locked as its storage deposit, so ${showNative(amount - deposit)} is free to use.`,
             );
           }
         } else
@@ -233,16 +244,15 @@ export function createSends({
         gasAmount(limits.call),
         { receiver: recipient, amount },
       );
-      const transaction = await prepareTransaction(
-        client,
-        await sdkAccount(account),
-        {
-          invocation: defaultWalletAdapter.createRootInvocation(
-            addressFromBase58(account.address),
-            { invocation: transfer, gasLimit: gasAmount(limits.root) },
-          ),
-        },
-      );
+      const owner = await sdkAccount(account);
+      const transaction = await prepareTransaction(client, owner, {
+        invocation: defaultWalletAdapter.createRootInvocation(
+          addressFromBase58(account.address),
+          { invocation: transfer, gasLimit: gasAmount(limits.root) },
+        ),
+      }).catch(() => {
+        throw unreachable();
+      });
       const hex = toHex0x(serializeTransaction(transaction));
       const summary = await previews.summarize(
         transaction,
@@ -273,21 +283,29 @@ export function createSends({
         id: prepared.id,
         recipient: addressToStrkey(recipient),
         amount: show(amount),
+        token: native ? null : token.address,
         notes,
         transaction: summary,
       };
     },
 
     /** Sign, record and send the transfer that the user reviewed. */
-    async confirm(id: string): Promise<{ hash: string }> {
+    /**
+     * Sign, record and send the transfer that the user reviewed. When the
+     * wallet cannot tell whether the send reached the network, it returns
+     * the hash with `confirmed: false`: the record tracks it, and the user
+     * must check it before sending again.
+     */
+    async confirm(id: string): Promise<SendResult> {
       const send = prepared;
-      // A review works once.
-      prepared = null;
+      // Another page's review stays ready.
       if (!send || send.id !== id || send.expiresAt <= now())
         throw new WalletError(
           "invalidInput",
           "This transfer is no longer ready. Prepare it again.",
         );
+      // A review works once.
+      prepared = null;
       const assertCurrent = () => {
         session.assertEpoch(send.epoch);
         const network = networks.selected();
@@ -299,6 +317,26 @@ export function createSends({
           throw new WalletError("stale", "The wallet changed. Try again.");
       };
       assertCurrent();
+      const client = await networks.client();
+      // A transaction that expires soon could not commit in time.
+      let tip: bigint;
+      try {
+        tip = (await client.getChainTip()).blockHeight;
+      } catch {
+        throw new WalletError(
+          "unavailable",
+          "Could not reach the network. Prepare the transfer again.",
+        );
+      }
+      if (
+        tip + EXPIRY_MARGIN >=
+        send.transaction.uniquifier.block_expiry_height
+      )
+        throw new WalletError(
+          "invalidInput",
+          "This transfer expired while it waited. Prepare it again.",
+        );
+      assertCurrent();
       const account = selectedAccount();
       const signed = await signFor(
         accounts,
@@ -307,7 +345,6 @@ export function createSends({
         send.hex,
         send.networkHash,
       );
-      const client = await networks.client();
       assertCurrent();
       try {
         const hash = await transactions.broadcast(
@@ -322,13 +359,15 @@ export function createSends({
           },
           assertCurrent,
         );
-        return { hash };
+        return { hash, confirmed: true };
       } catch (error) {
         if (error instanceof WalletError) throw error;
-        throw new WalletError(
-          error instanceof TransactionNotSaved ? "internal" : "unavailable",
-          sendFailureMessage(error),
-        );
+        if (error instanceof TransactionNotSaved)
+          throw new WalletError("internal", error.message);
+        // The bytes may be on the network. Do not invite a second transfer.
+        if (sendOutcome(error) === "unknown")
+          return { hash: signed.hash, confirmed: false };
+        throw new WalletError("unavailable", sendFailureMessage(error));
       }
     },
 
@@ -340,3 +379,9 @@ export function createSends({
 }
 
 export type SendsModule = ReturnType<typeof createSends>;
+
+const unreachable = () =>
+  new WalletError(
+    "unavailable",
+    "Could not reach the network. Check it and try again.",
+  );

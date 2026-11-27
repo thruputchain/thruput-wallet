@@ -237,10 +237,16 @@ async function launchFirefox(): Promise<WalletBrowser> {
         );
         const id = await element.getAttribute("for");
         if (!id) throw new Error(`The label ${label} names no field`);
-        await driver
-          .findElement(By.id(id))
-          .findElement(By.xpath(`./option[normalize-space()='${option}']`))
-          .click();
+        // The options can load after the field.
+        const choice = await driver.wait(
+          until.elementLocated(
+            By.xpath(
+              `//select[@id='${id}']/option[normalize-space()='${option}']`,
+            ),
+          ),
+          ELEMENT_TIMEOUT_MS,
+        );
+        await choice.click();
       },
       async text(testId) {
         await focus();
