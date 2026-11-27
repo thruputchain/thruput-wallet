@@ -16,6 +16,7 @@ const received = (hash: string, height: number): HistoryItem => ({
   kind: "received",
   hash,
   blockHeight: String(height),
+  sequence: 0,
   amount: "1 tUSDC",
   from: "Z",
   fromAddress: "B",
@@ -23,13 +24,16 @@ const received = (hash: string, height: number): HistoryItem => ({
 const page = (
   items: HistoryItem[],
   cursors: HistoryPage["cursors"],
+  unavailable: HistoryPage["unavailable"] = [],
 ): HistoryPage => ({
+  networkId: "local",
+  networkHash: "hash",
   items,
   cursors,
   hasMore:
     cursors.transactions !== null ||
     Object.values(cursors.tokens).some((cursor) => cursor !== null),
-  unavailable: [],
+  unavailable,
   oldestBlock: null,
 });
 
@@ -65,11 +69,34 @@ describe("mergeHistory", () => {
     expect(mergeHistory([only]).map((item) => item.hash)).toEqual(["s1", "r1"]);
   });
 
-  it("is not held back by a source that loaded nothing", () => {
+  it("shows nothing while an open source has loaded nothing", () => {
+    // An empty page with a cursor is not the end: the source can still
+    // hold the newest entry.
     const only = page([sent("s1", 50)], {
       transactions: null,
-      tokens: { token: "retry" },
+      tokens: { token: "more" },
     });
-    expect(mergeHistory([only]).map((item) => item.hash)).toEqual(["s1"]);
+    expect(mergeHistory([only])).toEqual([]);
+  });
+
+  it("is not held back by a source that failed", () => {
+    const only = page(
+      [sent("s1", 50), sent("s2", 40)],
+      { transactions: "more", tokens: { token: undefined } },
+      [{ source: "token", label: "tUSDC" }],
+    );
+    expect(mergeHistory([only]).map((item) => item.hash)).toEqual(["s1", "s2"]);
+  });
+
+  it("keeps entries at the frontier's height", () => {
+    const only = page([sent("s1", 50), received("r1", 40), sent("s2", 40)], {
+      transactions: "more",
+      tokens: { token: null },
+    });
+    expect(mergeHistory([only]).map((item) => item.hash)).toEqual([
+      "s1",
+      "r1",
+      "s2",
+    ]);
   });
 });

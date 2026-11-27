@@ -508,8 +508,10 @@ export function summaryOf(preview: TransactionPreview): string {
 function describeCall(call: CallPreview): string {
   if (call.method !== "ERC20.transfer") return call.method ?? "Transaction";
   const amount = call.arguments.find((arg) => arg.name === "amount")?.value;
-  // A known token's amount carries its symbol, such as "1.5 tUSDC".
-  return amount && / ./.test(amount) ? `Send ${amount}` : call.method;
+  // A known token's amount is a number and its symbol, such as "1.5 tUSDC".
+  return amount && /^\d+(\.\d+)? \S/.test(amount)
+    ? `Send ${amount}`
+    : call.method;
 }
 
 /** The nodes in a grant tree. */

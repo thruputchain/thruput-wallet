@@ -24,12 +24,15 @@ export function mergeHistory(pages: readonly HistoryPage[]): HistoryItem[] {
       .map(([source]) => source),
   );
   if (last.cursors.transactions !== null) open.add(SENT_SOURCE);
-  // The oldest loaded entry of each source that has more. A source that has
-  // loaded nothing yet, such as one that failed, cannot hold the list back.
+  // A failed source does not hold the list back: it may fail every time.
+  for (const { source } of last.unavailable) open.delete(source);
+  // The oldest loaded entry of each source that has more.
   const oldest = new Map<string, bigint>();
   for (const item of items)
     if (open.has(item.source))
       oldest.set(item.source, BigInt(item.blockHeight));
+  // A source that has loaded nothing yet could hold an entry newer than any.
+  if ([...open].some((source) => !oldest.has(source))) return [];
   let frontier: bigint | null = null;
   for (const height of oldest.values())
     if (frontier === null || height > frontier) frontier = height;

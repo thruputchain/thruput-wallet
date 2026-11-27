@@ -689,6 +689,8 @@ describe("previews", () => {
     expect(summaryOf(call("2.5 native tokens"))).toBe("Send 2.5 native tokens");
     // An unknown token has no symbol: the summary names the method.
     expect(summaryOf(call("5"))).toBe("ERC20.transfer");
+    // A contract's own spec can give amount another type.
+    expect(summaryOf(call('"1000 tUSDC"'))).toBe("ERC20.transfer");
   });
 
   it("shows the grants that a wallet call mints, and the tokens each call gets", async () => {

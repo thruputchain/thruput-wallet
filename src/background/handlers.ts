@@ -156,7 +156,13 @@ export function createHandlers({
     },
     prepareSend: (request) => sends.prepare(request),
     confirmSend: ({ id }) => sends.confirm(id),
-    getHistory: ({ cursors }) => history.page(selectedAddress(), cursors),
+    getHistory: ({ account, cursors }) => {
+      // The page names the account it is for, so a page that a switch
+      // overtakes cannot show under another account.
+      if (!accounts.list().some((entry) => entry.address === account))
+        throw new WalletError("invalidInput", "Unknown account");
+      return history.page(account, cursors);
+    },
     listTransactions: async () => transactions.list(networks.selected().id),
     resendTransaction: async ({ hash }) => {
       // A broadcast needs an unlocked session, as approvals do. A lock while
@@ -171,8 +177,8 @@ export function createHandlers({
       await transactions.stop(hash);
       return null;
     },
-    clearTransactions: async () => {
-      await transactions.clearFinished(networks.selected().id);
+    clearTransactions: async ({ account }) => {
+      await transactions.clearFinished(networks.selected().id, account);
       return null;
     },
   };

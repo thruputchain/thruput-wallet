@@ -44,15 +44,15 @@ export function Activity() {
         : false,
   });
   const clear = useWalletAction("clearTransactions");
-  // Committed transactions show in the history. This list keeps the ones
-  // that are not there: waiting, expired, refused or unknown.
+  const history = useHistory(account?.address);
+  const items = mergeHistory(history.data?.pages ?? []);
+  // This list keeps the account's records that the history does not show:
+  // waiting, expired, refused or unknown, or not loaded yet.
+  const shown = new Set(items.map((item) => item.hash));
   const list = (transactions.data ?? []).filter(
     (entry) =>
       entry.account === account?.address &&
-      !(
-        (entry.state === "succeeded" || entry.state === "failed") &&
-        entry.note === null
-      ),
+      !(entry.state !== "pending" && shown.has(entry.hash)),
   );
   const finished = list.some((entry) => entry.state !== "pending");
 
@@ -80,7 +80,9 @@ export function Activity() {
                 size="sm"
                 variant="ghost"
                 disabled={clear.isPending}
-                onClick={() => clear.mutate(undefined)}
+                onClick={() =>
+                  account && clear.mutate({ account: account.address })
+                }
               >
                 Clear finished
               </Button>
@@ -93,7 +95,9 @@ export function Activity() {
           </ul>
         </div>
       )}
-      {account && <History address={account.address} />}
+      {account && (
+        <History address={account.address} history={history} items={items} />
+      )}
     </section>
   );
 }
@@ -170,24 +174,46 @@ const OUTCOMES: Record<
   unknown: STATES.unknown,
 };
 
-/** The account's history from the chain, newest first, a page at a time. */
-function History({ address }: { address: string }) {
-  const state = useLoadedState();
-  const history = useInfiniteQuery({
-    queryKey: [
-      "wallet",
-      "history",
-      state.network.id,
-      state.network.networkHash,
-      address,
-    ],
-    queryFn: ({ pageParam }) =>
-      callWallet("getHistory", pageParam ? { cursors: pageParam } : {}),
+/** The account's history from the chain, a page at a time. */
+function useHistory(address: string | undefined) {
+  const { network } = useLoadedState();
+  return useInfiniteQuery({
+    queryKey: ["wallet", "history", network.id, network.networkHash, address],
+    enabled: address !== undefined,
+    queryFn: async ({ pageParam }) => {
+      const page = await callWallet("getHistory", {
+        account: address ?? "",
+        ...(pageParam && { cursors: pageParam }),
+      });
+      // A switch can overtake a read: its page must not show here.
+      if (
+        page.networkId !== network.id ||
+        (network.networkHash !== null &&
+          page.networkHash !== network.networkHash)
+      )
+        throw new Error("The network changed. Try again.");
+      return page;
+    },
     initialPageParam: undefined as HistoryCursors | undefined,
     getNextPageParam: (page) => (page.hasMore ? page.cursors : undefined),
+    // Each page costs many reads: do not reload every page on focus.
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
   });
+}
+
+/** The account's history, newest first. */
+function History({
+  address,
+  history,
+  items,
+}: {
+  address: string;
+  history: ReturnType<typeof useHistory>;
+  items: HistoryItem[];
+}) {
+  const state = useLoadedState();
   const pages = history.data?.pages ?? [];
-  const items = mergeHistory(pages);
   const last = pages.at(-1);
   const explorer = state.network.explorerUrl;
 
@@ -218,7 +244,19 @@ function History({ address }: { address: string }) {
       )}
       {last && last.unavailable.length > 0 && (
         <Notice tone="warning">
-          Could not read: {last.unavailable.join(", ")}. Load more to try again.
+          <span className="grid justify-items-start gap-2">
+            <span>
+              Could not read{" "}
+              {last.unavailable.map((entry) => entry.label).join(", ")}.
+            </span>
+            <Button
+              size="sm"
+              disabled={history.isFetching}
+              onClick={() => void history.refetch()}
+            >
+              Try again
+            </Button>
+          </span>
         </Notice>
       )}
       {history.isSuccess && items.length === 0 && !history.hasNextPage && (
@@ -226,14 +264,17 @@ function History({ address }: { address: string }) {
       )}
       {items.length > 0 && (
         <ul role="list" className="grid gap-2" data-testid="history">
-          {items.map((item, index) => (
+          {items.map((item) => (
             <HistoryRow
-              key={`${item.kind}:${item.hash}:${index}`}
+              key={`${item.source}:${item.hash}:${item.kind === "received" ? item.sequence : ""}`}
               item={item}
             />
           ))}
         </ul>
       )}
+      <p className="sr-only" role="status">
+        {history.isSuccess && `${items.length} entries shown`}
+      </p>
       {history.hasNextPage && (
         <div>
           <Button
@@ -289,7 +330,10 @@ function HistoryRow({ item }: { item: HistoryItem }) {
       </div>
       {explorer && (
         <div>
-          <ExplorerLink href={explorerLink(explorer, `/tx/${item.hash}`)}>
+          <ExplorerLink
+            href={explorerLink(explorer, `/tx/${item.hash}`)}
+            label={`View ${title} in explorer`}
+          >
             View in explorer
           </ExplorerLink>
         </div>
@@ -297,7 +341,7 @@ function HistoryRow({ item }: { item: HistoryItem }) {
       {item.kind === "sent" && item.preview && (
         <details className="group">
           <summary className="cursor-pointer text-xs/4 text-muted-foreground">
-            Details
+            Details<span className="sr-only">: {title}</span>
           </summary>
           <div className="mt-2">
             <TransactionPreview preview={item.preview} />
@@ -311,9 +355,12 @@ function HistoryRow({ item }: { item: HistoryItem }) {
 /** A link to the network's explorer, in a new tab. */
 function ExplorerLink({
   href,
+  label,
   children,
 }: {
   href: string;
+  /** What the link opens, when its text alone does not say. */
+  label?: string;
   children: ReactNode;
 }) {
   return (
@@ -323,7 +370,10 @@ function ExplorerLink({
       rel="noopener noreferrer"
       className="text-xs/4 font-medium text-foreground underline underline-offset-2"
     >
-      {children}
+      {label ? <span aria-hidden="true">{children}</span> : children}
+      <span className="sr-only">
+        {label ? `${label} ` : ""}(opens in a new tab)
+      </span>
     </a>
   );
 }

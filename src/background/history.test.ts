@@ -2,6 +2,7 @@ import {
   addressFromBase58,
   addressToStrkey,
   hashFromBase58,
+  ThruputError,
   toBase58,
   type CoreThruputClient,
 } from "@thruputchain/client";
@@ -94,10 +95,18 @@ beforeEach(() => {
     }));
 });
 
+const NETWORK = { id: "local", networkHash: "hash" };
+let selected: { id: string; networkHash: string };
+
 function setup() {
+  selected = NETWORK;
   return createHistory({
     networks: {
-      connect: async () => ({ client: client as unknown as CoreThruputClient }),
+      connect: async () => ({
+        client: client as unknown as CoreThruputClient,
+        network: NETWORK,
+      }),
+      selected: () => selected,
     } as unknown as NetworksModule,
     tokens: {
       list: () => [
@@ -119,7 +128,7 @@ const transfer = (n: number, height: bigint, amount: bigint) => ({
 });
 
 describe("history", () => {
-  it("merges sent transactions and incoming transfers, newest first", async () => {
+  it("reads sent transactions and incoming transfers", async () => {
     events.set(NATIVE, {
       events: [transfer(3, 20n, 15_000_000n)],
       nextCursor: null,
@@ -129,40 +138,47 @@ describe("history", () => {
       nextCursor: "t-1",
     });
     const page = await setup().page(ACCOUNT);
-    expect(page.items).toEqual([
-      {
-        source: TOKEN,
-        kind: "received",
-        hash: hash(4),
-        blockHeight: "40",
-        amount: "1.5 tUSDC",
-        from: addressToStrkey(addressFromBase58(SENDER)),
-        fromAddress: SENDER,
-      },
-      {
-        source: "sent",
-        kind: "sent",
-        hash: hash(1),
-        blockHeight: "30",
-        summary: "Counter.increment",
-        preview,
-        outcome: "succeeded",
-      },
-      expect.objectContaining({
-        kind: "received",
-        amount: "1.5 native tokens",
-      }),
-      expect.objectContaining({
-        kind: "sent",
-        hash: hash(2),
-        outcome: "unknown",
-      }),
-    ]);
+    // The UI merges and orders pages, so a page has no set order.
+    expect(page.items).toHaveLength(4);
+    expect(page.items).toEqual(
+      expect.arrayContaining([
+        {
+          source: TOKEN,
+          kind: "received",
+          hash: hash(4),
+          blockHeight: "40",
+          sequence: 0,
+          amount: "1.5 tUSDC",
+          from: addressToStrkey(addressFromBase58(SENDER)),
+          fromAddress: SENDER,
+        },
+        {
+          source: "sent",
+          kind: "sent",
+          hash: hash(1),
+          blockHeight: "30",
+          summary: "Counter.increment",
+          preview,
+          outcome: "succeeded",
+        },
+        expect.objectContaining({
+          kind: "received",
+          amount: "1.5 native tokens",
+        }),
+        expect.objectContaining({
+          kind: "sent",
+          hash: hash(2),
+          outcome: "unknown",
+        }),
+      ]),
+    );
     expect(page.cursors).toEqual({
       transactions: "tx-2",
       tokens: { [NATIVE]: null, [TOKEN]: "t-1" },
     });
     expect(page).toMatchObject({
+      networkId: "local",
+      networkHash: "hash",
       hasMore: true,
       unavailable: [],
       oldestBlock: "5",
@@ -217,8 +233,13 @@ describe("history", () => {
       transactions: "same",
       tokens: {},
     });
-    expect(page.unavailable.sort()).toEqual(["Sent transactions", "tUSDC"]);
-    expect(page.hasMore).toBe(true);
+    expect(page.unavailable.map((entry) => entry.label).sort()).toEqual([
+      "sent transactions",
+      "tUSDC",
+    ]);
+    // A failed source keeps its cursor for a reload, but is not "more".
+    expect(page.cursors.transactions).toBe("same");
+    expect(page.hasMore).toBe(false);
   });
 
   it("shows a sent transaction whose input the node does not keep", async () => {
@@ -228,6 +249,95 @@ describe("history", () => {
       kind: "sent",
       summary: "Transaction",
       preview: null,
+    });
+  });
+
+  it("reads on past empty pages, up to a limit", async () => {
+    let reads = 0;
+    actions.getContractEvents.mockImplementation(
+      async (_client, { addresses: [address] }) => {
+        if (toBase58(address) !== NATIVE)
+          return { events: [], nextCursor: null, oldestIndexedBlockHeight: 1n };
+        reads++;
+        return {
+          events: reads === 3 ? [transfer(5, 25n, 1n)] : [],
+          nextCursor: `n-${reads}`,
+          oldestIndexedBlockHeight: 1n,
+        };
+      },
+    );
+    const page = await setup().page(ACCOUNT);
+    expect(reads).toBe(3);
+    expect(page.cursors.tokens[NATIVE]).toBe("n-3");
+    expect(page.items.some((item) => item.hash === hash(5))).toBe(true);
+  });
+
+  it("ends a source where the node no longer keeps history", async () => {
+    client.getTransactionsByRootAddress.mockRejectedValue(
+      new ThruputError("nativeRpcError", "history unavailable", {
+        context: {
+          kind: "historyUnavailable",
+          data: { kind: "historyUnavailable", oldestIndexedBlockHeight: 7n },
+        } as never,
+      }),
+    );
+    const page = await setup().page(ACCOUNT, {
+      transactions: "tx-2",
+      tokens: { [NATIVE]: null, [TOKEN]: null },
+    });
+    expect(page).toMatchObject({
+      cursors: { transactions: null },
+      hasMore: false,
+      unavailable: [],
+      oldestBlock: "7",
+    });
+  });
+
+  it("fails the sent source when a receipt cannot be read, so it is read again", async () => {
+    client.getTransactionReceipt.mockRejectedValue(new Error("offline"));
+    const page = await setup().page(ACCOUNT);
+    expect(page.unavailable).toEqual([
+      { source: "sent", label: "sent transactions" },
+    ]);
+    expect(page.cursors.transactions).toBeUndefined();
+    expect(page.items.some((item) => item.kind === "sent")).toBe(false);
+  });
+
+  it("shows a sent transaction that previews cannot describe", async () => {
+    const history = createHistory({
+      networks: {
+        connect: async () => ({
+          client: client as unknown as CoreThruputClient,
+          network: NETWORK,
+        }),
+        selected: () => NETWORK,
+      } as unknown as NetworksModule,
+      tokens: { list: () => [] } as unknown as TokensModule,
+      previews: {
+        describe: async () => {
+          throw new Error("bad spec");
+        },
+      } as unknown as PreviewsModule,
+    });
+    const page = await history.page(ACCOUNT);
+    expect(page.items[0]).toMatchObject({
+      kind: "sent",
+      summary: "Transaction",
+    });
+  });
+
+  it("refuses a page when the network changes while it reads", async () => {
+    const history = setup();
+    client.getTransactionsByRootAddress.mockImplementation(async () => {
+      selected = { id: "futurenet", networkHash: "other" };
+      return {
+        transactions: [],
+        nextCursor: null,
+        oldestIndexedBlockHeight: 1n,
+      };
+    });
+    await expect(history.page(ACCOUNT)).rejects.toMatchObject({
+      code: "networkChanged",
     });
   });
 });

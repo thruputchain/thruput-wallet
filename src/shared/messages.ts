@@ -209,6 +209,8 @@ export type HistoryItem = {
       kind: "received";
       hash: string;
       blockHeight: string;
+      /** The event's position in its block, so each entry has a key. */
+      sequence: number;
       /** The amount with its symbol, such as "1.5 tUSDC". */
       amount: string;
       /** The sender as a Z StrKey. */
@@ -220,12 +222,18 @@ export type HistoryItem = {
 
 /** One page of history, newest first. */
 export interface HistoryPage {
+  /** The network that the page was read from. */
+  networkId: string;
+  networkHash: string;
   items: HistoryItem[];
   cursors: HistoryCursors;
-  /** Whether a source has more, or failed and can be tried again. */
+  /** Whether a source that did not fail has more. */
   hasMore: boolean;
-  /** Sources that the node could not read, such as a token symbol. */
-  unavailable: string[];
+  /**
+   * Sources that the node could not read. Each keeps its cursor, so a
+   * reload of the history tries it again.
+   */
+  unavailable: { source: string; label: string }[];
   /** The oldest block that every source has indexed, a decimal string. */
   oldestBlock: string | null;
 }
@@ -431,6 +439,8 @@ export const operations = {
   }),
   confirmSend: v.strictObject({ id: text(64) }),
   getHistory: v.strictObject({
+    /** The account, base58. It must be one of the wallet's accounts. */
+    account: text(64),
     cursors: v.optional(
       v.strictObject({
         transactions: v.optional(v.nullable(text(32_768))),
@@ -447,7 +457,7 @@ export const operations = {
   listTransactions: v.undefined(),
   resendTransaction: v.strictObject({ hash }),
   stopTransaction: v.strictObject({ hash }),
-  clearTransactions: v.undefined(),
+  clearTransactions: v.strictObject({ account: text(64) }),
 } satisfies Record<keyof OperationOutputs, v.GenericSchema>;
 
 export type Operation = keyof typeof operations;

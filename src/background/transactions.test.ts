@@ -491,7 +491,10 @@ describe("transactions", () => {
     expect(transactions.list("local")).toHaveLength(MAX_FINISHED);
 
     const { hash: waiting } = await transactions.add(entry(await signed()));
-    await transactions.clearFinished("local");
+    // Another account's records stay.
+    await transactions.clearFinished("local", "another");
+    expect(transactions.list("local")).toHaveLength(MAX_FINISHED + 1);
+    await transactions.clearFinished("local", toBase58(account.address));
     expect(transactions.list("local").map((record) => record.hash)).toEqual([
       waiting,
     ]);
