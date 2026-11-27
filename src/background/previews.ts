@@ -35,6 +35,7 @@ import {
   gasAmount,
   NATIVE_TOKEN_ADDRESS,
 } from "@thruputchain/protocol";
+import { NATIVE_DECIMALS } from "@/shared/tokens";
 import type {
   CallPreview,
   GrantPreview,
@@ -67,8 +68,6 @@ const PAYLOAD_CHARS = 2 + 2 * MAX_PAYLOAD_BYTES;
 const MAX_ATTACHED = 8;
 /** Contracts and tokens that the background remembers, per kind. */
 const MAX_CACHED = 128;
-/** The native token's decimal places. */
-const NATIVE_DECIMALS = 7;
 const NATIVE_SYMBOL = "native tokens";
 const NATIVE_TOKEN = toBase58(NATIVE_TOKEN_ADDRESS);
 

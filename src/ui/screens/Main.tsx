@@ -8,7 +8,6 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import {
   useEffect,
-  useId,
   useRef,
   useState,
   type ComponentType,
@@ -17,12 +16,12 @@ import {
 import { browser } from "wxt/browser";
 import type { WalletNetwork } from "@/shared/messages";
 import { callWallet } from "@/shared/wallet";
-import { Address } from "../components/Address";
 import { Button, IconButton } from "../components/Button";
 import { Select } from "../components/Field";
 import { Notice } from "../components/Notice";
 import { errorMessage, useLoadedState, useWalletAction } from "../wallet";
 import { Activity } from "./Activity";
+import { Home } from "./Home";
 import { Settings } from "./settings/Settings";
 
 type Tab = "home" | "activity" | "settings";
@@ -224,31 +223,5 @@ function NetworkHash({
         <dd>{next}</dd>
       </div>
     </dl>
-  );
-}
-
-function Home() {
-  const titleId = useId();
-  const state = useLoadedState();
-  const account = state.accounts.find(
-    (entry) => entry.id === state.selectedAccountId,
-  );
-  if (!account) return null;
-  return (
-    <section className="grid gap-4" aria-labelledby={titleId}>
-      <div className="grid gap-1">
-        <h1
-          id={titleId}
-          tabIndex={-1}
-          className="text-lg font-semibold text-balance text-foreground focus-visible:outline-none"
-        >
-          {account.name}
-        </h1>
-        <Address address={account.address} />
-      </div>
-      <div className="rounded-lg bg-surface p-4 text-sm/5 text-muted-foreground">
-        Your tokens appear here.
-      </div>
-    </section>
   );
 }

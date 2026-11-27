@@ -11,6 +11,8 @@ export interface Page {
   /** Run the body of an async function in the page, and return its result. */
   evaluate<T>(body: string): Promise<T>;
   click(buttonText: string): Promise<void>;
+  /** Type into the field with this label. */
+  fill(label: string, value: string): Promise<void>;
   /** The text of the element with this `data-testid`. */
   text(testId: string): Promise<string>;
   /** The visible text of the whole page. */
@@ -89,6 +91,7 @@ async function launchChromium(): Promise<WalletBrowser> {
         if (!page.isClosed()) throw error;
       }
     },
+    fill: (label, value) => page.getByLabel(label, { exact: true }).fill(value),
     text: async (testId) =>
       (await page.getByTestId(testId).textContent()) ?? "",
     bodyText: () => page.locator("body").innerText(),
@@ -194,11 +197,28 @@ async function launchFirefox(): Promise<WalletBrowser> {
         // rendering after a load or a reload.
         const button = await driver.wait(
           until.elementLocated(
-            By.xpath(`//button[normalize-space()='${text}']`),
+            // Icon buttons have only an accessible name.
+            By.xpath(
+              `//button[normalize-space()='${text}' or @aria-label='${text}']`,
+            ),
           ),
           ELEMENT_TIMEOUT_MS,
         );
         await button.click();
+      },
+      async fill(label, value) {
+        await focus();
+        const element = await driver.wait(
+          until.elementLocated(
+            By.xpath(`//label[normalize-space()='${label}']`),
+          ),
+          ELEMENT_TIMEOUT_MS,
+        );
+        const id = await element.getAttribute("for");
+        if (!id) throw new Error(`The label ${label} names no field`);
+        const field = driver.findElement(By.id(id));
+        await field.clear();
+        await field.sendKeys(value);
       },
       async text(testId) {
         await focus();

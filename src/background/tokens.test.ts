@@ -1,0 +1,209 @@
+import {
+  addressFromBase58,
+  addressToStrkey,
+  toBase58,
+  type CoreThruputClient,
+} from "@thruputchain/client";
+import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeBrowser } from "wxt/testing/fake-browser";
+import type { NetworksModule } from "./networks";
+import { createStore } from "./store";
+import { createTokens, MAX_TOKENS } from "./tokens";
+
+const actions = vi.hoisted(() => ({ readViews: vi.fn() }));
+vi.mock("@thruputchain/client/actions", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  ...actions,
+}));
+
+const HASH = "DFizVugYrvktaiKivvCx2P1ApArLuyYmH6vN3HN7FcNT";
+const TOKEN = "8SWGT4cBqcADCAbjYfV1GLP6EyMEYhevqHax1pyjE1e8";
+const ACCOUNT = "BHfqrDnWrT259PjciruPMzWQuHRS8c5ebK34PqpAtLig";
+
+const ok = (value: unknown) => ({ kind: "return", value });
+
+let selected: { id: string; networkHash: string | null };
+const client = { getBalance: vi.fn() };
+
+beforeEach(() => {
+  fakeBrowser.reset();
+  selected = { id: "local", networkHash: HASH };
+  client.getBalance.mockReset().mockResolvedValue({ rawBalance: 25_000_000n });
+  actions.readViews.mockReset().mockResolvedValue({
+    stateBlockHeight: 1n,
+    results: [ok("tUSDC"), ok("Test USDC"), ok(6n)],
+  });
+});
+
+async function start() {
+  const store = createStore();
+  const tokens = createTokens({
+    store,
+    networks: {
+      selected: () => selected,
+      list: () => [selected],
+      client: async () => client as unknown as CoreThruputClient,
+    } as unknown as NetworksModule,
+  });
+  await store.load();
+  return tokens;
+}
+
+describe("tokens", () => {
+  it("adds a token by Z StrKey or base58, with the metadata its contract reports", async () => {
+    const tokens = await start();
+    const added = await tokens.add(addressToStrkey(addressFromBase58(TOKEN)));
+    expect(added).toEqual({
+      address: TOKEN,
+      symbol: "tUSDC",
+      name: "Test USDC",
+      decimals: 6,
+    });
+    expect(tokens.list()).toEqual([added]);
+    await expect(tokens.add(TOKEN)).rejects.toThrow("already added");
+  });
+
+  it.each([
+    [
+      "an address that does not parse",
+      "not-an-address",
+      "Enter a contract address",
+    ],
+    ["the native token", toBase58(NATIVE_TOKEN_ADDRESS), "always shown"],
+  ])("refuses %s", async (_, input, message) => {
+    const tokens = await start();
+    await expect(tokens.add(input)).rejects.toThrow(message);
+  });
+
+  it.each([
+    ["no symbol", [{ kind: "abort" }, ok("x"), ok(6n)]],
+    ["an empty symbol", [ok(" ​ "), ok("x"), ok(6n)]],
+    ["too many decimals", [ok("X"), ok("x"), ok(31n)]],
+  ])("refuses a contract with %s", async (_, results) => {
+    actions.readViews.mockResolvedValue({ stateBlockHeight: 1n, results });
+    const tokens = await start();
+    await expect(tokens.add(TOKEN)).rejects.toThrow("symbol and decimals");
+    expect(tokens.list()).toEqual([]);
+  });
+
+  it("refuses a symbol that claims to be the native token", async () => {
+    actions.readViews.mockResolvedValue({
+      stateBlockHeight: 1n,
+      results: [ok("Native Token"), ok("x"), ok(7n)],
+    });
+    const tokens = await start();
+    await expect(tokens.add(TOKEN)).rejects.toThrow("native token");
+  });
+
+  it("cuts metadata at whole characters", async () => {
+    actions.readViews.mockResolvedValue({
+      stateBlockHeight: 1n,
+      results: [ok("😀".repeat(20)), ok("x"), ok(2n)],
+    });
+    const tokens = await start();
+    expect((await tokens.add(TOKEN)).symbol).toBe("😀".repeat(16));
+  });
+
+  it("does not save a token after the session ends", async () => {
+    const tokens = await start();
+    await expect(
+      tokens.add(TOKEN, () => {
+        throw new Error("locked");
+      }),
+    ).rejects.toThrow("locked");
+    expect(tokens.list()).toEqual([]);
+  });
+
+  it("cleans and shortens the metadata it shows", async () => {
+    actions.readViews.mockResolvedValue({
+      stateBlockHeight: 1n,
+      results: [ok("A‮BCDEFGHIJKLMNOPQRS"), ok("N\nX"), ok(2n)],
+    });
+    const tokens = await start();
+    const added = await tokens.add(TOKEN);
+    expect(added.symbol).toBe("A�BCDEFGHIJKLMNO");
+    expect(added.name).toBe("N�X");
+  });
+
+  it("limits the tokens on a network", async () => {
+    const tokens = await start();
+    for (let i = 0; i < MAX_TOKENS; i++) {
+      const address = new Uint8Array(32).fill(i + 10);
+      await tokens.add(toBase58(address));
+    }
+    await expect(tokens.add(TOKEN)).rejects.toThrow(`at most ${MAX_TOKENS}`);
+  });
+
+  it("keeps tokens per network identity, and forgets them after a reset", async () => {
+    const tokens = await start();
+    await tokens.add(TOKEN);
+    selected = { id: "other", networkHash: HASH };
+    expect(tokens.list()).toEqual([]);
+
+    selected = { id: "local", networkHash: "11111111111111111111111111111111" };
+    expect(tokens.list()).toEqual([]);
+    await tokens.endNetwork("local");
+    selected = { id: "local", networkHash: HASH };
+    expect(tokens.list()).toEqual([]);
+  });
+
+  it("removes a token", async () => {
+    const tokens = await start();
+    await tokens.add(TOKEN);
+    await tokens.remove(TOKEN);
+    expect(tokens.list()).toEqual([]);
+  });
+
+  it("reads the native and token balances, and reports unreadable ones as null", async () => {
+    const tokens = await start();
+    await tokens.add(TOKEN);
+    actions.readViews.mockResolvedValue({
+      stateBlockHeight: 1n,
+      results: [ok(1_234_567n)],
+    });
+    expect(await tokens.balances(ACCOUNT)).toEqual({
+      networkId: "local",
+      networkHash: HASH,
+      native: "25000000",
+      tokens: [expect.objectContaining({ address: TOKEN, balance: "1234567" })],
+    });
+
+    client.getBalance.mockRejectedValue(new Error("offline"));
+    actions.readViews.mockRejectedValue(new Error("offline"));
+    expect(await tokens.balances(ACCOUNT)).toMatchObject({
+      native: null,
+      tokens: [expect.objectContaining({ balance: null })],
+    });
+  });
+
+  it("never mixes two networks in one portfolio", async () => {
+    const tokens = await start();
+    client.getBalance.mockImplementation(async () => {
+      selected = { id: "other", networkHash: HASH };
+      return { rawBalance: 1n };
+    });
+    await expect(tokens.balances(ACCOUNT)).rejects.toThrow("network changed");
+  });
+
+  it("forgets every token after a wallet reset", async () => {
+    const tokens = await start();
+    await tokens.add(TOKEN);
+    await tokens.clear();
+    expect(tokens.list()).toEqual([]);
+  });
+
+  it("keeps the limit when two pages add tokens at once", async () => {
+    const tokens = await start();
+    for (let i = 0; i < MAX_TOKENS - 1; i++)
+      await tokens.add(toBase58(new Uint8Array(32).fill(i + 10)));
+    const results = await Promise.allSettled([
+      tokens.add(toBase58(new Uint8Array(32).fill(200))),
+      tokens.add(toBase58(new Uint8Array(32).fill(201))),
+    ]);
+    expect(
+      results.filter((result) => result.status === "rejected"),
+    ).toHaveLength(1);
+    expect(tokens.list()).toHaveLength(MAX_TOKENS);
+  });
+});

@@ -1,12 +1,14 @@
 import { WalletError } from "@/shared/errors";
 import type { WalletState } from "@/shared/messages";
 import type { AccountsModule } from "./accounts";
+import type { AirdropsModule } from "./airdrops";
 import type { ApprovalsModule } from "./approvals";
 import type { NetworksModule } from "./networks";
 import type { ProviderModule } from "./provider";
 import type { Handlers } from "./router";
 import type { SessionModule } from "./session";
 import type { SettingsModule } from "./settings";
+import type { TokensModule } from "./tokens";
 import type { TransactionsModule } from "./transactions";
 
 export interface HandlerDeps {
@@ -17,6 +19,8 @@ export interface HandlerDeps {
   session: SessionModule;
   settings: SettingsModule;
   transactions: TransactionsModule;
+  tokens: TokensModule;
+  airdrops: AirdropsModule;
 }
 
 /** The background side of every UI operation. */
@@ -28,6 +32,8 @@ export function createHandlers({
   session,
   settings,
   transactions,
+  tokens,
+  airdrops,
 }: HandlerDeps): Handlers {
   const state = (): WalletState => ({
     hasVault: accounts.hasVault(),
@@ -38,6 +44,15 @@ export function createHandlers({
     network: networks.selected(),
     networks: networks.list(),
   });
+
+  /** The selected account's address. Throws while the wallet is locked. */
+  const selectedAddress = (): string => {
+    const account = accounts
+      .list()
+      .find((entry) => entry.id === accounts.selectedId());
+    if (!account) throw new WalletError("locked", "Unlock the wallet first");
+    return account.address;
+  };
 
   /** Run a change, then return the new state. */
   const andState =
@@ -99,6 +114,40 @@ export function createHandlers({
     listConnections: async () =>
       provider.list().map(({ origin, accounts }) => ({ origin, accounts })),
     revokeConnection: andState(({ origin }) => provider.revoke(origin)),
+    getPortfolio: async () => {
+      const account = selectedAddress();
+      const balances = await tokens.balances(account);
+      // The balances carry their network, so the page can tell if the
+      // selection changed meanwhile.
+      if (selectedAddress() !== account)
+        throw new WalletError("stale", "The account changed. Try again.");
+      return {
+        account,
+        ...balances,
+        faucet: airdrops.available(),
+        airdropUnfinished: airdrops.hasUnfinished(account),
+      };
+    },
+    addToken: async ({ address }) => {
+      selectedAddress();
+      const started = session.epoch();
+      return tokens.add(address, () => session.assertEpoch(started));
+    },
+    removeToken: async ({ address }) => {
+      selectedAddress();
+      await tokens.remove(address);
+      return null;
+    },
+    requestAirdrop: async () => {
+      const started = session.epoch();
+      return airdrops.request(selectedAddress(), () =>
+        session.assertEpoch(started),
+      );
+    },
+    abandonAirdrop: async () => {
+      await airdrops.abandon(selectedAddress());
+      return null;
+    },
     listTransactions: async () => transactions.list(networks.selected().id),
     resendTransaction: async ({ hash }) => {
       // A broadcast needs an unlocked session, as approvals do. A lock while
