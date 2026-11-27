@@ -88,6 +88,33 @@ export interface OperationOutputs {
   decideApproval: null;
   listConnections: SiteConnection[];
   revokeConnection: WalletState;
+  listTransactions: WalletTransaction[];
+  resendTransaction: null;
+  clearTransactions: null;
+}
+
+/** Where a transaction is. Only `pending` can still change. */
+export type TransactionState =
+  "pending" | "succeeded" | "failed" | "expired" | "unknown";
+
+/** A transaction that the wallet broadcast, for the activity list. */
+export interface WalletTransaction {
+  /** Transaction hash, base58. */
+  hash: string;
+  networkId: string;
+  /** The signing account address, base58. */
+  account: string;
+  /** The site that asked for it, or `wallet`. */
+  origin: string;
+  /** A short description, such as "ERC20.transfer". */
+  summary: string;
+  state: TransactionState;
+  /** Why the transaction is in its state, when the wallet knows. */
+  note: string | null;
+  /** Whether the user can send the same bytes again now. */
+  resendable: boolean;
+  /** Milliseconds since the epoch. */
+  createdAt: number;
 }
 
 /** A request that waits for the user in the approval window. */
@@ -227,6 +254,9 @@ export const operations = {
   }),
   listConnections: v.undefined(),
   revokeConnection: v.strictObject({ origin: text(2048) }),
+  listTransactions: v.undefined(),
+  resendTransaction: v.strictObject({ hash }),
+  clearTransactions: v.undefined(),
 } satisfies Record<keyof OperationOutputs, v.GenericSchema>;
 
 export type Operation = keyof typeof operations;
@@ -241,6 +271,7 @@ export const READ_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "exportAccountSecret",
   "getApproval",
   "listConnections",
+  "listTransactions",
 ]);
 
 /**
@@ -253,6 +284,7 @@ export const PASSIVE_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "getState",
   "getNetworkStatus",
   "getApproval",
+  "listTransactions",
 ]);
 
 /** The input that a UI page sends for an operation. */

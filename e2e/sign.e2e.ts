@@ -7,6 +7,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Page } from "./browsers";
 import {
+  callWallet,
   decide,
   openDapp,
   startWallet,
@@ -85,6 +86,17 @@ describe(`sign and submit (${BROWSER})`, () => {
       hashFromBase58(hash),
     );
     expect(receipt).toBeDefined();
+    // The wallet tracks the transaction to its outcome.
+    await waitFor(
+      async () =>
+        (
+          await callWallet<{ hash: string; state: string }[]>(
+            setup.wallet,
+            "listTransactions",
+          )
+        ).some((entry) => entry.hash === hash && entry.state === "succeeded"),
+      "the wallet to record the outcome",
+    );
 
     await dapp.click("Submit");
     await waitForText(dapp, "result", "error 4100");

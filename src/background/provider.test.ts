@@ -48,6 +48,7 @@ import { createSession } from "./session";
 import { createSettings } from "./settings";
 import { createSignedApprovals } from "./signatures";
 import { createStore } from "./store";
+import { createTransactions } from "./transactions";
 
 const PHRASE =
   "bench hurt jump file august wise shallow faculty impulse spring exact slush thunder author capable act festival slice deposit sauce coconut afford frown better";
@@ -90,6 +91,12 @@ async function start() {
   });
   const connections = createConnections({ store });
   const signatures = createSignedApprovals({ store });
+  // Checks run only when a test calls `track`.
+  const transactions = createTransactions({
+    store,
+    networks,
+    schedule: () => {},
+  });
   const opened: string[] = [];
   const approvals = createApprovals({
     openWindow: async (url) => {
@@ -112,6 +119,7 @@ async function start() {
     approvals,
     signatures,
     previews: createPreviews({ networks, accounts }),
+    transactions,
     sendChange,
     changeTimeoutMs: 50,
     balanceTimeoutMs: 50,
@@ -126,6 +134,7 @@ async function start() {
     connections,
     approvals,
     signatures,
+    transactions,
     provider,
     rpc,
     opened,
@@ -526,6 +535,7 @@ describe("provider", () => {
       approvals,
       signatures: createSignedApprovals({ store }),
       previews: createPreviews({ networks, accounts }),
+      transactions: createTransactions({ store, networks, schedule: () => {} }),
       ready: () => loaded,
       sendChange: async () => true,
     });
@@ -708,6 +718,44 @@ describe("signing", () => {
     const second = await submit(setup, result.signedTransaction);
     expect(second.error).toMatchObject({ code: 4100 });
     expect(setup.rpc.sendTransaction).toHaveBeenCalledOnce();
+  });
+
+  it("saves a record before it broadcasts", async () => {
+    const setup = await connected();
+    const result = await signed(setup);
+    let saved: unknown[] = [];
+    setup.rpc.sendTransaction.mockImplementationOnce(async (request) => {
+      saved = setup.transactions.list("futurenet");
+      return fakeClient().sendTransaction(request);
+    });
+    await submit(setup, result.signedTransaction);
+    expect(saved).toEqual([
+      expect.objectContaining({
+        hash: result.hash,
+        state: "pending",
+        origin: ORIGIN,
+        // The fake node serves no specs, so the preview cannot read it.
+        summary: "Transaction",
+      }),
+    ]);
+  });
+
+  it("removes the record and sends nothing when the wallet locks while it saves", async () => {
+    const setup = await connected();
+    const result = await signed(setup);
+    const add = setup.transactions.add;
+    vi.spyOn(setup.transactions, "add").mockImplementation(async (entry) => {
+      const hash = await add(entry);
+      await setup.session.lock();
+      return hash;
+    });
+    expect((await submit(setup, result.signedTransaction)).error).toMatchObject(
+      {
+        code: 4100,
+      },
+    );
+    expect(setup.rpc.sendTransaction).not.toHaveBeenCalled();
+    expect(setup.transactions.list("futurenet")).toEqual([]);
   });
 
   it("lets only one of two concurrent submissions through", async () => {
@@ -996,6 +1044,10 @@ describe("signing", () => {
       code: -32603,
       message: expect.stringContaining("Check the transaction hash"),
     });
+    // The bytes may be on the network, so the wallet keeps tracking them.
+    expect(setup.transactions.list("futurenet")[0]).toMatchObject({
+      state: "pending",
+    });
     expect((await submit(setup, result.signedTransaction)).error).toMatchObject(
       { code: 4100 },
     );
@@ -1013,6 +1065,9 @@ describe("signing", () => {
     expect(failed.error).toMatchObject({
       code: -32603,
       message: expect.stringContaining("refused"),
+    });
+    expect(setup.transactions.list("futurenet")[0]).toMatchObject({
+      state: "failed",
     });
     expect((await submit(setup, result.signedTransaction)).error).toMatchObject(
       { code: 4100 },

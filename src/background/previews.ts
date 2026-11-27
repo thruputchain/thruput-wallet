@@ -378,6 +378,14 @@ export function createPreviews({
 
 export type PreviewsModule = ReturnType<typeof createPreviews>;
 
+/** A short description of a transaction, for the activity list. */
+export function summaryOf(preview: TransactionPreview): string {
+  if (preview.action === "deploy") return "Deploy a contract";
+  const total = preview.calls.length + preview.omitted;
+  if (total > 1) return `${total} calls`;
+  return preview.calls[0]?.method ?? "Transaction";
+}
+
 const decodeWallet = createContractCallDecoder(DefaultWalletSpec);
 
 /**

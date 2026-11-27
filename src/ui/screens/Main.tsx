@@ -22,6 +22,7 @@ import { Button, IconButton } from "../components/Button";
 import { Select } from "../components/Field";
 import { Notice } from "../components/Notice";
 import { errorMessage, useLoadedState, useWalletAction } from "../wallet";
+import { Activity } from "./Activity";
 import { Settings } from "./settings/Settings";
 
 type Tab = "home" | "activity" | "settings";
@@ -248,22 +249,6 @@ function Home() {
       <div className="rounded-lg bg-surface p-4 text-sm/5 text-muted-foreground">
         Your tokens appear here.
       </div>
-    </section>
-  );
-}
-
-function Activity() {
-  const titleId = useId();
-  return (
-    <section className="grid gap-4" aria-labelledby={titleId}>
-      <h1
-        id={titleId}
-        tabIndex={-1}
-        className="text-lg font-semibold text-balance text-foreground focus-visible:outline-none"
-      >
-        Activity
-      </h1>
-      <p className="text-sm/5 text-muted-foreground">No activity yet.</p>
     </section>
   );
 }

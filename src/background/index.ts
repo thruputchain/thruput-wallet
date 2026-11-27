@@ -17,6 +17,7 @@ import { createSession } from "./session";
 import { createSettings } from "./settings";
 import { createSignedApprovals } from "./signatures";
 import { createStore } from "./store";
+import { createTransactions } from "./transactions";
 
 /**
  * Build the background modules and connect them to browser events.
@@ -42,6 +43,11 @@ export function startBackground() {
   const approvals = createApprovals();
   const signatures = createSignedApprovals({ store });
   const previews = createPreviews({ networks, accounts });
+  const transactions = createTransactions({
+    store,
+    networks,
+    onChange: broadcast,
+  });
   const provider = createProvider({
     store,
     session,
@@ -51,6 +57,7 @@ export function startBackground() {
     approvals,
     signatures,
     previews,
+    transactions,
     ready: () => ready,
   });
 
@@ -79,10 +86,17 @@ export function startBackground() {
   networks.onNetworkChange(() => {
     clearSignatures();
     approvals.endAll("The network changed");
+    // Records on the new network may wait for checks.
+    void transactions.track();
     changed();
   });
   networks.onNetworkEnded((networkId) => {
     void connections.endNetwork(networkId).then(changed, changed);
+    transactions
+      .endNetwork(networkId)
+      .catch((error: unknown) =>
+        console.error("Could not end the network's transactions", error),
+      );
   });
   accounts.onReset(() => {
     void connections.clear().then(changed, changed);
@@ -96,6 +110,7 @@ export function startBackground() {
       provider,
       session,
       settings,
+      transactions,
     }),
     beforeHandle: session.touch,
     afterChange: changed,
@@ -105,6 +120,8 @@ export function startBackground() {
     await restrictStorageToExtensionPages();
     await store.load();
     await session.restore();
+    // Resume tracking transactions sent before the background stopped.
+    void transactions.track();
   })();
   ready.catch((error: unknown) =>
     console.error("Wallet background failed to start", error),
@@ -137,7 +154,10 @@ export function startBackground() {
   });
 
   browser.alarms.onAlarm.addListener((alarm) => {
-    void ready.then(() => session.handleAlarm(alarm.name));
+    void ready.then(() => {
+      void session.handleAlarm(alarm.name);
+      transactions.handleAlarm(alarm.name);
+    });
   });
 
   return {
@@ -149,6 +169,7 @@ export function startBackground() {
     networks,
     connections,
     signatures,
+    transactions,
     provider,
   };
 }

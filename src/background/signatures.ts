@@ -26,6 +26,8 @@ export interface SignedApproval extends SignedScope {
   digest: string;
   /** Transaction hash, base58. */
   hash: string;
+  /** A short description for the activity list, such as "ERC20.transfer". */
+  summary: string;
   expiresAt: number;
 }
 
@@ -58,6 +60,7 @@ export function createSignedApprovals({
     add: (
       scope: SignedScope,
       { signedTransaction, hash }: { signedTransaction: string; hash: string },
+      summary = "Transaction",
     ) =>
       item.update((draft) =>
         [
@@ -66,6 +69,7 @@ export function createSignedApprovals({
             ...scope,
             digest: signedDigest(signedTransaction),
             hash,
+            summary,
             expiresAt: now() + SIGNED_APPROVAL_TTL_MS,
           },
         ].slice(-MAX_SIGNED_APPROVALS),

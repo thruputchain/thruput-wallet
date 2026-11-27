@@ -33,6 +33,7 @@
 - The dapp provider has three hops (`src/shared/bridge.ts`): `inpage.content.ts` (MAIN world, the `WalletProvider`), `bridge.content.ts` (isolated world, checks page messages, one lazy runtime port per document), and `src/background/provider.ts`. The origin always comes from the port sender. Session changes go to tabs with `tabs.sendMessage` and wait for an ack, so they reach the page before a connect or disconnect reply.
 - Approvals (`src/background/approvals.ts`) open `approval.html?id=<uuid>`. They end on decision, window close, page navigation, timeout, lock or network change.
 - A signed transaction gets a signed approval (`src/background/signatures.ts`) in `storage.session`: a digest of the exact signed bytes, bound to origin, account and network. `submitTransaction` uses it once. Lock, unlock, network change and any change to the site's session retire it.
+- Every broadcast saves a record first (`src/background/transactions.ts`, `storage.local`). The module tracks pending records on the selected network to a final state, and resends the same signed bytes when the node excludes or forgets them. Never sign a replacement.
 - Input schemas use Valibot. Do not use Zod: its bundle contains `new Function`, which the CSP rule below forbids and Firefox's linter flags.
 - The extension CSP allows only bundled scripts. Never add `eval`, `new Function`, inline scripts, or remote code or fonts.
 - Use `@thruputchain/client` for validation, encoding, decoding, signing and outcomes. Do not copy SDK logic.
