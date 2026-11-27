@@ -842,6 +842,31 @@ describe("signing", () => {
     },
   );
 
+  it("builds one preview at a time for each site", async () => {
+    const setup = await connected();
+    let answer!: (value: { rawBalance: bigint }) => void;
+    setup.rpc.getBalance.mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    const params = {
+      account: setup.list[0]!.address,
+      networkHash: HASH,
+      transaction: unsignedTransaction(0),
+    };
+    const first = setup.page.request({ method: "signTransaction", params });
+    await vi.waitFor(() => expect(setup.rpc.getBalance).toHaveBeenCalled());
+    const second = await setup.page.request({
+      method: "signTransaction",
+      params,
+    });
+    expect(second.error).toMatchObject({ code: -32002 });
+    expect(setup.rpc.getBalance).toHaveBeenCalledOnce();
+    answer({ rawBalance: 0n });
+    await vi.waitFor(() => expect(setup.opened).toHaveLength(1));
+    setup.approvals.reject(setup.opened[0]!);
+    await first;
+  });
+
   it("does not broadcast when the wallet locks while it takes the approval", async () => {
     const setup = await connected();
     const result = await signed(setup);

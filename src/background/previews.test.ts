@@ -610,4 +610,23 @@ describe("previews", () => {
       previews.describe(transaction([votingCall("open_poll", [1n])])),
     ).resolves.toMatchObject({ action: "unknown", calls: [] });
   });
+
+  it("reads nothing with a client from before a network change", async () => {
+    let selected = { id: "a", networkHash: "first" };
+    const previews = createPreviews({
+      networks: {
+        selected: () => selected,
+        client: async () => {
+          selected = { id: "b", networkHash: "second" };
+          return {} as CoreThruputClient;
+        },
+      } as unknown as NetworksModule,
+      accounts: { list: () => [] } as unknown as AccountsModule,
+    });
+    const preview = await previews.describe(
+      transaction([votingCall("open_poll", [1n])]),
+    );
+    expect(preview.action).toBe("unknown");
+    expect(actions.getEffectiveContractSpec).not.toHaveBeenCalled();
+  });
 });

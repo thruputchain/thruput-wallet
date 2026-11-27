@@ -116,6 +116,8 @@ export function createProvider({
   balanceTimeoutMs = BALANCE_TIMEOUT_MS,
 }: ProviderOptions) {
   const documents = store.item<KnownDocument[]>("session", "documents", []);
+  /** Sites whose sign request is building its preview. */
+  const previewing = new Set<string>();
 
   /** The network hash for sessions. Learns the first Futurenet hash. */
   async function networkHash(): Promise<string> {
@@ -421,9 +423,22 @@ export function createProvider({
     // The parser enforces the size limit that leaves room for the signature.
     const transaction = parseTransactionHex(params.transaction);
     assertWalletTransaction(transaction, toWire(account));
-    // Before the preview, which reads the chain.
+    // Before the preview, which reads the chain. One preview at a time for
+    // each site, so that a site cannot make the wallet read for requests
+    // that it will refuse.
     approvals.assertCanRequest(origin);
-    const summary = await summarize(transaction, params.transaction, account);
+    if (previewing.has(origin))
+      throw new WalletProviderError(
+        -32002,
+        "This site already has a request waiting in the wallet",
+      );
+    previewing.add(origin);
+    let summary: TransactionSummary;
+    try {
+      summary = await summarize(transaction, params.transaction, account);
+    } finally {
+      previewing.delete(origin);
+    }
     // The page, the session or the site's access can change at each wait.
     const checkpoint = () => {
       if (!isOpen()) throw new WalletProviderError(4900, "The page closed");

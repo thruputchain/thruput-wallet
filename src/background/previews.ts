@@ -264,9 +264,16 @@ export function createPreviews({
   async function build(transaction: Transaction): Promise<TransactionPreview> {
     const limits = createLimits();
     const deadline = AbortSignal.timeout(timeoutMs);
-    const client = await withTimeout(networks.client(), deadline);
-    // After the client, so that it names the same network.
-    const networkHash = networks.selected().networkHash ?? "";
+    const network = networks.selected();
+    const connected = await withTimeout(networks.client(), deadline);
+    // A client from before a network change must not fill the cache under
+    // the new network's hash. Read nothing in that case.
+    const current = networks.selected();
+    const client =
+      current.id === network.id && current.networkHash === network.networkHash
+        ? connected
+        : null;
+    const networkHash = current.networkHash ?? "";
     const named = names();
     const label = (address: ContractAddress) => named.get(toBase58(address));
 
