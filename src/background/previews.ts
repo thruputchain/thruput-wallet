@@ -493,8 +493,23 @@ export function summaryOf(preview: TransactionPreview): string {
   if (preview.action === "deploy") return "Deploy a contract";
   const total = preview.calls.length + preview.omitted;
   const text =
-    total > 1 ? `${total} calls` : (preview.calls[0]?.method ?? "Transaction");
+    total > 1
+      ? `${total} calls`
+      : preview.calls[0]
+        ? describeCall(preview.calls[0])
+        : "Transaction";
   return preview.grants.length > 0 ? `${text} · grants authority` : text;
+}
+
+/**
+ * A call in a few words. A token transfer names its amount when the wallet
+ * knows the token, such as "Send 1.5 tUSDC"; other calls name the method.
+ */
+function describeCall(call: CallPreview): string {
+  if (call.method !== "ERC20.transfer") return call.method ?? "Transaction";
+  const amount = call.arguments.find((arg) => arg.name === "amount")?.value;
+  // A known token's amount carries its symbol, such as "1.5 tUSDC".
+  return amount && / ./.test(amount) ? `Send ${amount}` : call.method;
 }
 
 /** The nodes in a grant tree. */

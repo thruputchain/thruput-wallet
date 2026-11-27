@@ -583,7 +583,7 @@ function depositNote(status: RpcTransactionStatus): string | null {
 }
 
 /** A receipt's final state. A value this client does not know is `unknown`. */
-function outcomeOf(receipt: TransactionReceipt): TransactionState {
+export function outcomeOf(receipt: TransactionReceipt): TransactionState {
   try {
     assertTransactionSuccess(receipt);
     return "succeeded";

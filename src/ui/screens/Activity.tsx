@@ -1,11 +1,18 @@
-import { useQuery } from "@tanstack/react-query";
-import { useId } from "react";
-import type { TransactionState, WalletTransaction } from "@/shared/messages";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useId, type ReactNode } from "react";
+import type {
+  HistoryCursors,
+  HistoryItem,
+  TransactionState,
+  WalletTransaction,
+} from "@/shared/messages";
 import { callWallet } from "@/shared/wallet";
 import { CopyButton } from "../components/Address";
 import { Button } from "../components/Button";
 import { Notice } from "../components/Notice";
-import { shorten } from "../format";
+import { TransactionPreview } from "../components/TransactionPreview";
+import { explorerLink, formatCount, shorten } from "../format";
+import { mergeHistory } from "../history";
 import { errorMessage, useLoadedState, useWalletAction } from "../wallet";
 
 const STATES: Record<TransactionState, { label: string; tone: string }> = {
@@ -16,10 +23,16 @@ const STATES: Record<TransactionState, { label: string; tone: string }> = {
   unknown: { label: "Unknown", tone: "text-warning" },
 };
 
-/** Transactions on the selected network, newest first. */
+/**
+ * The account's activity on the selected network: transactions that the
+ * wallet is still tracking, then the history from the chain.
+ */
 export function Activity() {
   const titleId = useId();
   const state = useLoadedState();
+  const account = state.accounts.find(
+    (entry) => entry.id === state.selectedAccountId,
+  );
   const transactions = useQuery({
     queryKey: ["wallet", "transactions", state.network.id],
     queryFn: () => callWallet("listTransactions"),
@@ -31,49 +44,56 @@ export function Activity() {
         : false,
   });
   const clear = useWalletAction("clearTransactions");
-  const list = transactions.data ?? [];
+  // Committed transactions show in the history. This list keeps the ones
+  // that are not there: waiting, expired, refused or unknown.
+  const list = (transactions.data ?? []).filter(
+    (entry) =>
+      entry.account === account?.address &&
+      !(
+        (entry.state === "succeeded" || entry.state === "failed") &&
+        entry.note === null
+      ),
+  );
   const finished = list.some((entry) => entry.state !== "pending");
 
   return (
     <section className="grid gap-4" aria-labelledby={titleId}>
-      <div className="flex items-center justify-between gap-3">
-        <h1
-          id={titleId}
-          tabIndex={-1}
-          className="text-lg font-semibold text-balance text-foreground focus-visible:outline-none"
-        >
-          Activity
-        </h1>
-        {finished && (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={clear.isPending}
-            onClick={() => clear.mutate(undefined)}
-          >
-            Clear finished
-          </Button>
-        )}
-      </div>
+      <h1
+        id={titleId}
+        tabIndex={-1}
+        className="text-lg font-semibold text-balance text-foreground focus-visible:outline-none"
+      >
+        Activity
+      </h1>
       {transactions.isError && (
         <Notice tone="error">{errorMessage(transactions.error)}</Notice>
       )}
       {clear.error && <Notice tone="error">{errorMessage(clear.error)}</Notice>}
-      {transactions.isPending && (
-        <p className="text-sm/5 text-muted-foreground" role="status">
-          Loading…
-        </p>
-      )}
-      {transactions.isSuccess && list.length === 0 && (
-        <p className="text-sm/5 text-muted-foreground">No activity yet.</p>
-      )}
       {list.length > 0 && (
-        <ul role="list" className="grid gap-2">
-          {list.map((entry) => (
-            <TransactionRow key={entry.hash} entry={entry} />
-          ))}
-        </ul>
+        <div className="grid gap-2">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm/5 font-medium text-foreground">
+              Not in history yet
+            </h2>
+            {finished && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={clear.isPending}
+                onClick={() => clear.mutate(undefined)}
+              >
+                Clear finished
+              </Button>
+            )}
+          </div>
+          <ul role="list" className="grid gap-2">
+            {list.map((entry) => (
+              <TransactionRow key={entry.hash} entry={entry} />
+            ))}
+          </ul>
+        </div>
       )}
+      {account && <History address={account.address} />}
     </section>
   );
 }
@@ -110,7 +130,7 @@ function TransactionRow({ entry }: { entry: WalletTransaction }) {
             <Button
               size="sm"
               disabled={resend.isPending}
-              aria-label={`Send ${entry.summary} again`}
+              aria-label={`Send again: ${entry.summary}`}
               onClick={() => resend.mutate({ hash: entry.hash })}
             >
               Send again
@@ -139,4 +159,171 @@ function siteName(origin: string): string {
   } catch {
     return origin;
   }
+}
+
+const OUTCOMES: Record<
+  Extract<HistoryItem, { kind: "sent" }>["outcome"],
+  { label: string; tone: string }
+> = {
+  succeeded: STATES.succeeded,
+  failed: STATES.failed,
+  unknown: STATES.unknown,
+};
+
+/** The account's history from the chain, newest first, a page at a time. */
+function History({ address }: { address: string }) {
+  const state = useLoadedState();
+  const history = useInfiniteQuery({
+    queryKey: [
+      "wallet",
+      "history",
+      state.network.id,
+      state.network.networkHash,
+      address,
+    ],
+    queryFn: ({ pageParam }) =>
+      callWallet("getHistory", pageParam ? { cursors: pageParam } : {}),
+    initialPageParam: undefined as HistoryCursors | undefined,
+    getNextPageParam: (page) => (page.hasMore ? page.cursors : undefined),
+  });
+  const pages = history.data?.pages ?? [];
+  const items = mergeHistory(pages);
+  const last = pages.at(-1);
+  const explorer = state.network.explorerUrl;
+
+  return (
+    <div className="grid gap-2">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-sm/5 font-medium text-foreground">History</h2>
+        {explorer && (
+          <ExplorerLink href={explorerLink(explorer, `/address/${address}`)}>
+            Account in explorer
+          </ExplorerLink>
+        )}
+      </div>
+      <p className="text-xs/4 text-muted-foreground">
+        Transactions that this account sent, and incoming transfers of the
+        native token and the tokens you track. Other tokens do not show.
+        {last?.oldestBlock &&
+          last.oldestBlock !== "0" &&
+          ` The node keeps history from block ${formatCount(last.oldestBlock)}.`}
+      </p>
+      {history.isPending && (
+        <p className="text-sm/5 text-muted-foreground" role="status">
+          Loading history…
+        </p>
+      )}
+      {history.isError && (
+        <Notice tone="error">{errorMessage(history.error)}</Notice>
+      )}
+      {last && last.unavailable.length > 0 && (
+        <Notice tone="warning">
+          Could not read: {last.unavailable.join(", ")}. Load more to try again.
+        </Notice>
+      )}
+      {history.isSuccess && items.length === 0 && !history.hasNextPage && (
+        <p className="text-sm/5 text-muted-foreground">No history yet.</p>
+      )}
+      {items.length > 0 && (
+        <ul role="list" className="grid gap-2" data-testid="history">
+          {items.map((item, index) => (
+            <HistoryRow
+              key={`${item.kind}:${item.hash}:${index}`}
+              item={item}
+            />
+          ))}
+        </ul>
+      )}
+      {history.hasNextPage && (
+        <div>
+          <Button
+            size="sm"
+            disabled={history.isFetchingNextPage}
+            onClick={() => void history.fetchNextPage()}
+          >
+            {history.isFetchingNextPage ? "Loading…" : "Load more"}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function HistoryRow({ item }: { item: HistoryItem }) {
+  const state = useLoadedState();
+  const explorer = state.network.explorerUrl;
+  const title = item.kind === "sent" ? item.summary : `Received ${item.amount}`;
+  const { label, tone } =
+    item.kind === "sent"
+      ? OUTCOMES[item.outcome]
+      : { label: "Received", tone: "text-success" };
+  return (
+    <li className="grid gap-1 rounded-lg bg-surface p-3 text-sm/5">
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="min-w-0 font-medium break-words text-foreground">
+          {title}
+        </p>
+        <p className={`shrink-0 text-xs/4 font-medium ${tone}`}>{label}</p>
+      </div>
+      {item.kind === "received" && (
+        <p className="text-xs/4 text-muted-foreground">
+          From{" "}
+          {explorer ? (
+            <ExplorerLink
+              href={explorerLink(explorer, `/address/${item.fromAddress}`)}
+            >
+              <span className="font-mono">{shorten(item.from)}</span>
+            </ExplorerLink>
+          ) : (
+            <span className="font-mono text-foreground">
+              {shorten(item.from)}
+            </span>
+          )}
+        </p>
+      )}
+      <div className="flex items-center gap-1">
+        <p className="min-w-0 truncate font-mono text-xs/4 text-muted-foreground">
+          Block {formatCount(item.blockHeight)} · {shorten(item.hash)}
+        </p>
+        <CopyButton text={item.hash} label="Copy transaction hash" />
+      </div>
+      {explorer && (
+        <div>
+          <ExplorerLink href={explorerLink(explorer, `/tx/${item.hash}`)}>
+            View in explorer
+          </ExplorerLink>
+        </div>
+      )}
+      {item.kind === "sent" && item.preview && (
+        <details className="group">
+          <summary className="cursor-pointer text-xs/4 text-muted-foreground">
+            Details
+          </summary>
+          <div className="mt-2">
+            <TransactionPreview preview={item.preview} />
+          </div>
+        </details>
+      )}
+    </li>
+  );
+}
+
+/** A link to the network's explorer, in a new tab. */
+function ExplorerLink({
+  href,
+  children,
+}: {
+  href: string;
+  children: ReactNode;
+}) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-xs/4 font-medium text-foreground underline underline-offset-2"
+    >
+      {children}
+    </a>
+  );
 }

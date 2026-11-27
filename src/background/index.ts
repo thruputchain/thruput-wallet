@@ -10,6 +10,7 @@ import { createAirdrops } from "./airdrops";
 import { createApprovals } from "./approvals";
 import { createConnections } from "./connections";
 import { createHandlers } from "./handlers";
+import { createHistory } from "./history";
 import { createNetworks } from "./networks";
 import { createPreviews } from "./previews";
 import { createProvider } from "./provider";
@@ -61,6 +62,7 @@ export function startBackground() {
     previews,
     transactions,
   });
+  const history = createHistory({ networks, tokens, previews });
   const provider = createProvider({
     store,
     session,
@@ -136,6 +138,7 @@ export function startBackground() {
       tokens,
       airdrops,
       sends,
+      history,
     }),
     beforeHandle: session.touch,
     afterChange: changed,

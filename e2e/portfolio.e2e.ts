@@ -17,7 +17,7 @@ import {
 } from "@thruputchain/client";
 import { ERC20, ERC20Metadata } from "@thruputchain/client/contracts";
 import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
-import { afterAll, beforeAll, describe, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   callWallet,
   startWallet,
@@ -229,5 +229,62 @@ describe(`portfolio and sends (${BROWSER})`, () => {
         ).value === 500_000n,
       "the recipient's token balance",
     );
+  });
+
+  it("shows the history that the node indexed for the account", async () => {
+    const { wallet, account } = setup;
+    // Every page of the wallet's history.
+    type Item = { kind: string; hash: string; amount?: string };
+    const items: Item[] = [];
+    let cursors: unknown;
+    for (let i = 0; i < 20; i++) {
+      const page = await callWallet<{
+        items: Item[];
+        cursors: unknown;
+        hasMore: boolean;
+      }>(wallet, "getHistory", cursors ? { cursors } : {});
+      items.push(...page.items);
+      if (!page.hasMore) break;
+      cursors = page.cursors;
+    }
+    // The node's own index of the account's transactions.
+    const expected: string[] = [];
+    let cursor: string | undefined;
+    for (;;) {
+      const page = await client.getTransactionsByRootAddress({
+        address: addressFromBase58(account.address),
+        limit: 50,
+        ...(cursor
+          ? { cursor }
+          : { start: { anchor: { kind: "atEnd" }, order: "descending" } }),
+      });
+      expected.push(
+        ...page.transactions.map((ref) => toBase58(ref.transactionHash)),
+      );
+      if (!page.nextCursor) break;
+      cursor = page.nextCursor;
+    }
+    expect(
+      items.filter((item) => item.kind === "sent").map((item) => item.hash),
+    ).toEqual(expected);
+    expect(expected.length).toBeGreaterThanOrEqual(2); // Two sends.
+    // The faucet and the 1.5 transfer arrived as native transfers.
+    const received = items.filter((item) => item.kind === "received");
+    expect(received.map((item) => item.amount)).toContain("1.5 native tokens");
+    expect(received.length).toBeGreaterThanOrEqual(2);
+
+    await wallet.click("Activity");
+    await waitFor(
+      async () => {
+        const text = await wallet.bodyText();
+        return (
+          text.includes("Received 1.5 native tokens") &&
+          text.includes("Send 1.25 native tokens")
+        );
+      },
+      "the history in Activity",
+      { context: () => wallet.bodyText() },
+    );
+    await wallet.click("Home");
   });
 });

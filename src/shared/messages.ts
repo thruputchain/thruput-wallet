@@ -95,6 +95,7 @@ export interface OperationOutputs {
   abandonAirdrop: null;
   prepareSend: PreparedSend;
   confirmSend: SendResult;
+  getHistory: HistoryPage;
   listTransactions: WalletTransaction[];
   resendTransaction: null;
   stopTransaction: null;
@@ -173,6 +174,60 @@ export interface SendResult {
 export interface AirdropResult {
   /** The amount received, in native base units, a decimal string. */
   amount: string;
+}
+
+/** Where each history source continues. Null means the source is done. */
+export interface HistoryCursors {
+  /** Transactions that the account sent. */
+  transactions?: string | null | undefined;
+  /** Incoming transfers, by token address (base58). */
+  tokens: Record<string, string | null | undefined>;
+}
+
+/** The history source of sent transactions, in `HistoryItem.source`. */
+export const SENT_SOURCE = "sent";
+
+/** One entry in the account's history, from the chain. */
+export type HistoryItem = {
+  /**
+   * The source that listed it: {@link SENT_SOURCE}, or the address of the
+   * token that it received.
+   */
+  source: string;
+} & (
+  | {
+      kind: "sent";
+      /** Transaction hash, base58. */
+      hash: string;
+      blockHeight: string;
+      /** What the transaction asked for, decoded as in previews. */
+      summary: string;
+      preview: TransactionPreview | null;
+      outcome: "succeeded" | "failed" | "unknown";
+    }
+  | {
+      kind: "received";
+      hash: string;
+      blockHeight: string;
+      /** The amount with its symbol, such as "1.5 tUSDC". */
+      amount: string;
+      /** The sender as a Z StrKey. */
+      from: string;
+      /** The sender, base58, for explorer links. */
+      fromAddress: string;
+    }
+);
+
+/** One page of history, newest first. */
+export interface HistoryPage {
+  items: HistoryItem[];
+  cursors: HistoryCursors;
+  /** Whether a source has more, or failed and can be tried again. */
+  hasMore: boolean;
+  /** Sources that the node could not read, such as a token symbol. */
+  unavailable: string[];
+  /** The oldest block that every source has indexed, a decimal string. */
+  oldestBlock: string | null;
 }
 
 /** Where a transaction is. Only `pending` can still change. */
@@ -375,6 +430,20 @@ export const operations = {
     amount: text(64),
   }),
   confirmSend: v.strictObject({ id: text(64) }),
+  getHistory: v.strictObject({
+    cursors: v.optional(
+      v.strictObject({
+        transactions: v.optional(v.nullable(text(32_768))),
+        tokens: v.pipe(
+          v.record(text(64), v.optional(v.nullable(text(32_768)))),
+          v.check(
+            (tokens) => Object.keys(tokens).length <= 64,
+            "Too many token cursors",
+          ),
+        ),
+      }),
+    ),
+  }),
   listTransactions: v.undefined(),
   resendTransaction: v.strictObject({ hash }),
   stopTransaction: v.strictObject({ hash }),
@@ -394,6 +463,7 @@ export const READ_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "getApproval",
   "listConnections",
   "getPortfolio",
+  "getHistory",
   "listTransactions",
 ]);
 
@@ -408,6 +478,7 @@ export const PASSIVE_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "getNetworkStatus",
   "getApproval",
   "getPortfolio",
+  "getHistory",
   "listTransactions",
 ]);
 

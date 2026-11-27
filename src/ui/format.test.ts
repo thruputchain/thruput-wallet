@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { displayAddress, formatCount, minutesLabel, shorten } from "./format";
+import {
+  displayAddress,
+  explorerLink,
+  formatCount,
+  minutesLabel,
+  shorten,
+} from "./format";
 
 describe("format", () => {
   it("shows an address as a Z StrKey", () => {
@@ -12,6 +18,15 @@ describe("format", () => {
     expect(formatCount("1000000")).toBe("1,000,000");
     expect(formatCount("18446744073709551615")).toBe(
       "18,446,744,073,709,551,615",
+    );
+  });
+
+  it("joins explorer links without a double slash", () => {
+    expect(explorerLink("https://x.example/", "/tx/a")).toBe(
+      "https://x.example/tx/a",
+    );
+    expect(explorerLink("https://x.example/base", "/tx/a")).toBe(
+      "https://x.example/base/tx/a",
     );
   });
 

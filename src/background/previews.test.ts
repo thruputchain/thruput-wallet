@@ -661,6 +661,36 @@ describe("previews", () => {
     ).toBe("2 calls");
   });
 
+  it("names the amount of a transfer when it knows the token", () => {
+    const call = (amount: string) => ({
+      action: "execute" as const,
+      calls: [
+        {
+          contract: "Z",
+          contractName: null,
+          source: "builtin" as const,
+          method: "ERC20.transfer",
+          arguments: [
+            { name: "receiver", value: "Z…" },
+            { name: "amount", value: amount },
+          ],
+          raw: null,
+          computeLimit: "1",
+          tokens: [],
+        },
+      ],
+      omitted: 0,
+      deployment: null,
+      attachedCode: [],
+      grants: [],
+      omittedGrants: 0,
+      truncated: false,
+    });
+    expect(summaryOf(call("2.5 native tokens"))).toBe("Send 2.5 native tokens");
+    // An unknown token has no symbol: the summary names the method.
+    expect(summaryOf(call("5"))).toBe("ERC20.transfer");
+  });
+
   it("shows the grants that a wallet call mints, and the tokens each call gets", async () => {
     const grant = encodeAuthTokenNode({
       consumer: VOTING_ADDRESS,

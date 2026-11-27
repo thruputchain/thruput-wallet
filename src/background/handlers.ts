@@ -2,6 +2,7 @@ import { WalletError } from "@/shared/errors";
 import type { WalletState } from "@/shared/messages";
 import type { AccountsModule } from "./accounts";
 import type { AirdropsModule } from "./airdrops";
+import type { HistoryModule } from "./history";
 import type { ApprovalsModule } from "./approvals";
 import type { NetworksModule } from "./networks";
 import type { ProviderModule } from "./provider";
@@ -23,6 +24,7 @@ export interface HandlerDeps {
   tokens: TokensModule;
   airdrops: AirdropsModule;
   sends: SendsModule;
+  history: HistoryModule;
 }
 
 /** The background side of every UI operation. */
@@ -37,6 +39,7 @@ export function createHandlers({
   tokens,
   airdrops,
   sends,
+  history,
 }: HandlerDeps): Handlers {
   const state = (): WalletState => ({
     hasVault: accounts.hasVault(),
@@ -153,6 +156,7 @@ export function createHandlers({
     },
     prepareSend: (request) => sends.prepare(request),
     confirmSend: ({ id }) => sends.confirm(id),
+    getHistory: ({ cursors }) => history.page(selectedAddress(), cursors),
     listTransactions: async () => transactions.list(networks.selected().id),
     resendTransaction: async ({ hash }) => {
       // A broadcast needs an unlocked session, as approvals do. A lock while
