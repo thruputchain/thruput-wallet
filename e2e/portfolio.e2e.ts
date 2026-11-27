@@ -13,11 +13,18 @@ import {
   prepareContractDeployment,
   rv32Contract,
   toBase58,
+  type ContractAddress,
 } from "@thruputchain/client";
 import { ERC20, ERC20Metadata } from "@thruputchain/client/contracts";
 import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
 import { afterAll, beforeAll, describe, it } from "vitest";
-import { startWallet, waitFor, waitForText, type WalletSetup } from "./harness";
+import {
+  callWallet,
+  startWallet,
+  waitFor,
+  waitForText,
+  type WalletSetup,
+} from "./harness";
 
 const BROWSER = process.env.E2E_BROWSER ?? "chromium";
 const GAS = gasAmount(5_000_000n);
@@ -34,11 +41,16 @@ async function funder(rpcUrl: string) {
   return wallet;
 }
 
-describe(`portfolio (${BROWSER})`, () => {
+describe(`portfolio and sends (${BROWSER})`, () => {
   let setup: WalletSetup;
+  let client: Awaited<ReturnType<typeof createThruputClient>>;
+  let token: ContractAddress;
 
   beforeAll(async () => {
     setup = await startWallet(BROWSER);
+    client = await createThruputClient({
+      cluster: localnet({ rpcUrl: setup.node.rpcUrl }),
+    });
     // The wallet page opened before the wallet existed. Load it again.
     await setup.wallet.reload();
   });
@@ -110,10 +122,112 @@ describe(`portfolio (${BROWSER})`, () => {
       gasLimit: gasAmount(10_000_000n),
     });
 
+    token = deployment.address;
     const { wallet } = setup;
     await wallet.click("Add token");
     await wallet.fill("Contract address", addressToStrkey(deployment.address));
     await wallet.click("Add token");
     await waitForText(wallet, `balance-${toBase58(deployment.address)}`, "1.5");
+  });
+
+  /** Fill in the send form, and open the review. */
+  async function review(asset: string, recipient: string, amount: string) {
+    const { wallet } = setup;
+    await wallet.click("Send");
+    await wallet.select("Token", asset);
+    await wallet.fill("To", recipient);
+    await wallet.fill("Amount", amount);
+    await wallet.click("Review");
+  }
+
+  /** Confirm the review, and wait until the transfer commits. */
+  async function send() {
+    const { wallet } = setup;
+    await wallet.click("Send");
+    const hash = await waitFor(
+      async () => (await wallet.text("sent-hash")) || null,
+      "the sent transaction",
+      { context: () => wallet.bodyText() },
+    );
+    await waitFor(
+      async () =>
+        (
+          await callWallet<{ hash: string; state: string }[]>(
+            wallet,
+            "listTransactions",
+          )
+        ).some((entry) => entry.hash === hash && entry.state === "succeeded"),
+      "the transfer to commit",
+    );
+    await wallet.click("Done");
+  }
+
+  it("refuses a send above the balance", async () => {
+    const { wallet } = setup;
+    await review("Native token", addressToStrkey(token), "1000");
+    await waitFor(
+      async () =>
+        (await wallet.bodyText()).includes("Not enough native tokens"),
+      "the balance error",
+      { context: () => wallet.bodyText() },
+    );
+    await wallet.click("Back");
+  });
+
+  it("sends native tokens", async () => {
+    const other = await funder(setup.node.rpcUrl);
+    const before = (await client.getBalance({ address: other.account.address }))
+      .rawBalance;
+    await review(
+      "Native token",
+      addressToStrkey(other.account.address),
+      "1.25",
+    );
+    await waitFor(
+      async () =>
+        (await setup.wallet.bodyText()).includes("Send 1.25 native tokens"),
+      "the review",
+      { context: () => setup.wallet.bodyText() },
+    );
+    await send();
+    await waitFor(
+      async () =>
+        (await client.getBalance({ address: other.account.address }))
+          .rawBalance -
+          before ===
+        parseUnits("1.25", 7),
+      "the recipient's balance",
+    );
+  });
+
+  it("sends a token to a new address, and explains its storage deposit", async () => {
+    const recipient = createPubkeyAccount({
+      signer: Ed25519Signer.fromSeed(
+        crypto.getRandomValues(new Uint8Array(32)),
+      ),
+      nonce: 0n,
+    }).address;
+    await review("tUSDC", addressToStrkey(recipient), "0.5");
+    await waitFor(
+      async () =>
+        (await setup.wallet.bodyText()).includes(
+          "The token contract pays a storage deposit",
+        ),
+      "the deposit note",
+      { context: () => setup.wallet.bodyText() },
+    );
+    await send();
+    // A read right after the receipt can see the state before it.
+    await waitFor(
+      async () =>
+        (
+          await ERC20.v0_1.getBalanceOf.view({
+            client,
+            address: token,
+            args: { addr: recipient },
+          })
+        ).value === 500_000n,
+      "the recipient's token balance",
+    );
   });
 });

@@ -1,9 +1,12 @@
+import { sha256 } from "@noble/hashes/sha2.js";
 import {
+  addressFromBase58,
   addressToStrkey,
   bytesEqual,
   createInvocation,
   deriveEntrypointID,
   formatUnits,
+  fromHex0x,
   hashContract,
   toBase58,
   toHex0x,
@@ -40,6 +43,7 @@ import type {
   CallPreview,
   GrantPreview,
   TransactionPreview,
+  TransactionSummary,
 } from "@/shared/messages";
 import {
   decodeAuthTokenNode,
@@ -56,6 +60,8 @@ import {
   formatValue,
 } from "./preview-format";
 
+/** A slow balance read must not hold up the review. */
+const BALANCE_TIMEOUT_MS = 5_000;
 /** The whole preview, with every network read, must finish in this time. */
 const PREVIEW_TIMEOUT_MS = 5_000;
 /** At most this many arguments show for one call. */
@@ -155,6 +161,8 @@ export interface PreviewsOptions {
   networks: NetworksModule;
   accounts: AccountsModule;
   timeoutMs?: number;
+  /** How long to wait for the free balance that a summary shows. */
+  balanceTimeoutMs?: number;
 }
 
 /**
@@ -170,6 +178,7 @@ export function createPreviews({
   networks,
   accounts,
   timeoutMs = PREVIEW_TIMEOUT_MS,
+  balanceTimeoutMs = BALANCE_TIMEOUT_MS,
 }: PreviewsOptions) {
   const contracts = new Map<string, Promise<Contract>>();
   const tokens = new Map<string, Promise<Token | null>>();
@@ -421,13 +430,59 @@ export function createPreviews({
     };
   }
 
+  /** What a transaction asks for. Never fails. */
+  const describe = (transaction: Transaction): Promise<TransactionPreview> =>
+    build(transaction).catch((error: unknown) => {
+      console.error("Could not preview a transaction", error);
+      return UNREADABLE;
+    });
+
+  /**
+   * The account's free native balance in base units, or null if unknown. The
+   * time limit covers the whole lookup, including the network connection.
+   */
+  async function freeBalance(address: string): Promise<string | null> {
+    const signal = AbortSignal.timeout(balanceTimeoutMs);
+    const read = async () => {
+      const client = await networks.client();
+      const { rawBalance } = await client.getBalance(
+        { address: addressFromBase58(address) },
+        { signal },
+      );
+      return rawBalance.toString();
+    };
+    const timeout = new Promise<null>((resolve) =>
+      signal.addEventListener("abort", () => resolve(null), { once: true }),
+    );
+    return Promise.race([read().catch(() => null), timeout]);
+  }
+
   return {
-    /** What a transaction asks for. Never fails. */
-    describe: (transaction: Transaction): Promise<TransactionPreview> =>
-      build(transaction).catch((error: unknown) => {
-        console.error("Could not preview a transaction", error);
-        return UNREADABLE;
-      }),
+    describe,
+
+    /**
+     * What the user reviews before they sign a transaction: its hash,
+     * compute limit, the account's free balance, expiry and preview.
+     * `hex` is the unsigned transaction as hex.
+     */
+    async summarize(
+      transaction: Transaction,
+      hex: string,
+      account: string,
+    ): Promise<TransactionSummary> {
+      const [balance, preview] = await Promise.all([
+        freeBalance(account),
+        describe(transaction),
+      ]);
+      return {
+        // The transaction hash is the SHA-256 of its unsigned bytes.
+        hash: toBase58(sha256(fromHex0x(hex))),
+        computeLimit: transaction.invocation.gas_limit.toString(),
+        freeBalance: balance,
+        expiryHeight: transaction.uniquifier.block_expiry_height.toString(),
+        preview,
+      };
+    },
   };
 }
 

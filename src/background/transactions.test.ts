@@ -67,6 +67,8 @@ function fakeNode() {
   const node = {
     tip: 10n,
     statuses: new Map<string, Status>(),
+    /** A recent failure that the node reports with a status. */
+    recentFailure: undefined as unknown,
     receipts: new Map<string, "return" | "abort">(),
     /** Runs while the node answers a status request. */
     onStatus: () => {},
@@ -100,8 +102,16 @@ function fakeNode() {
         node.onStatus();
         const status =
           node.statuses.get(toBase58(transactionHash)) ?? "unknown";
+        const recentFailure =
+          node.recentFailure === undefined
+            ? {}
+            : { recentFailure: node.recentFailure };
         if (status === "retry" || status === "dropped")
-          return { status, error: { code: 7, source: "scheduler" } };
+          return {
+            status,
+            error: { code: 7, source: "scheduler" },
+            ...recentFailure,
+          };
         if (status === "committed") return { status, blockHeight: node.tip };
         return { status };
       },
@@ -485,5 +495,29 @@ describe("transactions", () => {
     expect(transactions.list("local").map((record) => record.hash)).toEqual([
       waiting,
     ]);
+  });
+
+  it("says whose storage deposit is missing when a block leaves a transaction out", async () => {
+    const { transactions } = await start();
+    const { hash } = await transactions.add(entry(await signed()));
+    node.statuses.set(hash, "retry");
+    node.recentFailure = {
+      attemptBlockHeight: 9n,
+      cause: {
+        kind: "dbConflict",
+        conflict: {
+          address: NATIVE_TOKEN_ADDRESS,
+          code: "insufficientFunds",
+          key: new Uint8Array(),
+        },
+      },
+    };
+    await transactions.track();
+    expect(only(transactions)).toMatchObject({
+      state: "pending",
+      note: expect.stringContaining(
+        "lacks the native tokens for a storage deposit",
+      ),
+    });
   });
 });

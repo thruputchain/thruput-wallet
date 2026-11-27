@@ -44,6 +44,10 @@ async function start() {
       selected: () => selected,
       list: () => [selected],
       client: async () => client as unknown as CoreThruputClient,
+      connect: async () => ({
+        client: client as unknown as CoreThruputClient,
+        network: selected,
+      }),
     } as unknown as NetworksModule,
   });
   await store.load();

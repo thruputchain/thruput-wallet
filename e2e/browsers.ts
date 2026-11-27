@@ -13,6 +13,8 @@ export interface Page {
   click(buttonText: string): Promise<void>;
   /** Type into the field with this label. */
   fill(label: string, value: string): Promise<void>;
+  /** Choose an option, by its text, in the select with this label. */
+  select(label: string, option: string): Promise<void>;
   /** The text of the element with this `data-testid`. */
   text(testId: string): Promise<string>;
   /** The visible text of the whole page. */
@@ -92,6 +94,11 @@ async function launchChromium(): Promise<WalletBrowser> {
       }
     },
     fill: (label, value) => page.getByLabel(label, { exact: true }).fill(value),
+    select: async (label, option) => {
+      await page
+        .getByLabel(label, { exact: true })
+        .selectOption({ label: option });
+    },
     text: async (testId) =>
       (await page.getByTestId(testId).textContent()) ?? "",
     bodyText: () => page.locator("body").innerText(),
@@ -204,6 +211,12 @@ async function launchFirefox(): Promise<WalletBrowser> {
           ),
           ELEMENT_TIMEOUT_MS,
         );
+        // Bring it to the middle of the view: a sticky bar can cover the
+        // bottom edge, where WebDriver scrolls by default.
+        await driver.executeScript(
+          "arguments[0].scrollIntoView({ block: 'center' });",
+          button,
+        );
         await button.click();
       },
       async fill(label, value) {
@@ -219,6 +232,27 @@ async function launchFirefox(): Promise<WalletBrowser> {
         const field = driver.findElement(By.id(id));
         await field.clear();
         await field.sendKeys(value);
+      },
+      async select(label, option) {
+        await focus();
+        const element = await driver.wait(
+          until.elementLocated(
+            By.xpath(`//label[normalize-space()='${label}']`),
+          ),
+          ELEMENT_TIMEOUT_MS,
+        );
+        const id = await element.getAttribute("for");
+        if (!id) throw new Error(`The label ${label} names no field`);
+        // The options can load after the field.
+        const choice = await driver.wait(
+          until.elementLocated(
+            By.xpath(
+              `//select[@id='${id}']/option[normalize-space()='${option}']`,
+            ),
+          ),
+          ELEMENT_TIMEOUT_MS,
+        );
+        await choice.click();
       },
       async text(testId) {
         await focus();
