@@ -740,6 +740,32 @@ describe("signing", () => {
     ]);
   });
 
+  it("keeps an earlier submission's record when a later one of the same bytes is cancelled", async () => {
+    const setup = await connected();
+    const result = await signed(setup);
+    // An earlier submission of these bytes already saved and sent them.
+    await setup.transactions.add({
+      networkId: "futurenet",
+      networkHash: HASH,
+      account: setup.list[0]!.address,
+      origin: ORIGIN,
+      summary: "Transaction",
+      signedTransaction: result.signedTransaction,
+    });
+    const add = setup.transactions.add;
+    vi.spyOn(setup.transactions, "add").mockImplementation(async (entry) => {
+      const saved = await add(entry);
+      await setup.session.lock();
+      return saved;
+    });
+    expect((await submit(setup, result.signedTransaction)).error).toMatchObject(
+      {
+        code: 4100,
+      },
+    );
+    expect(setup.transactions.list("futurenet")).toHaveLength(1);
+  });
+
   it("keeps the approval when the wallet has no room for another record", async () => {
     const setup = await connected();
     const result = await signed(setup);

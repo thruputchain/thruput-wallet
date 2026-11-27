@@ -168,7 +168,11 @@ export function createTransactions({
    * Send a pending record's bytes again. It reads the record when it runs,
    * so a record that ended or was removed meanwhile is never sent.
    */
-  async function resendBytes(client: CoreThruputClient, hash: string) {
+  async function resendBytes(
+    client: CoreThruputClient,
+    hash: string,
+    beforeSend: () => void = () => {},
+  ) {
     let bytes: string | null = null;
     await patch(
       hash,
@@ -176,12 +180,14 @@ export function createTransactions({
         bytes = record.signedTransaction;
         return {
           resends: record.resends + 1,
-          nextSendAt: now() + backoff(record.resends + 1),
+          // The wait before the next resend, after this one.
+          nextSendAt: now() + backoff(record.resends + 2),
         };
       },
       false,
     );
     if (bytes === null) return;
+    beforeSend();
     // A failed resend changes nothing: the next check reads the status again.
     await sendTransaction(client, parseSignedTransactionHex(bytes)).catch(
       () => undefined,
@@ -224,8 +230,30 @@ export function createTransactions({
       await resendBytes(client, record.hash);
   }
 
+  /**
+   * End pending records whose network was removed, or reset to a new
+   * identity. The wallet cannot learn their outcome. Every check runs this,
+   * so an interrupted cleanup finishes later.
+   */
+  async function endStale() {
+    const networkList = networks.list();
+    const stale = pending().filter((record) => {
+      const network = networkList.find(
+        (entry) => entry.id === record.networkId,
+      );
+      return (
+        !network ||
+        (network.networkHash !== null &&
+          network.networkHash !== record.networkHash)
+      );
+    });
+    for (const record of stale)
+      await finish(record.hash, "unknown", NOTES.reset);
+  }
+
   /** Check every pending record on the selected network once. */
   async function checkAll() {
+    await endStale();
     const network = networks.selected();
     const records = pending(network.id).filter(
       (record) => record.networkHash === network.networkHash,
@@ -310,7 +338,9 @@ export function createTransactions({
      * Save a record before the broadcast. The caller sends the bytes; checks
      * never make the first send.
      */
-    async add(entry: NewTransaction): Promise<string> {
+    async add(
+      entry: NewTransaction,
+    ): Promise<{ hash: string; created: boolean }> {
       const signed = parseSignedTransactionHex(entry.signedTransaction);
       const hash = toBase58(hashSignedTransaction(signed));
       const record: TransactionRecord = {
@@ -324,15 +354,17 @@ export function createTransactions({
         nextSendAt: now() + backoff(1),
         dropped: false,
       };
+      let created = false;
       await item.update((draft) => {
         // The same transaction signed twice has the same bytes. Keep its
-        // record.
+        // record: an earlier submission may have sent them.
         if (draft.some((existing) => existing.hash === hash)) return draft;
         assertRoom(entry.networkId, entry.signedTransaction.length);
+        created = true;
         return prune([...draft, record]);
       });
-      onChange();
-      return hash;
+      if (created) onChange();
+      return { hash, created };
     },
 
     track,
@@ -402,7 +434,8 @@ export function createTransactions({
       const client = await networks.client();
       assertCurrent();
       await patch(hash, () => ({ dropped: false, note: null, resends: 0 }));
-      await resendBytes(client, hash);
+      // Check again just before the send: a lock can come during the writes.
+      await resendBytes(client, hash, assertCurrent);
       void track();
     },
 
@@ -420,18 +453,8 @@ export function createTransactions({
       onChange();
     },
 
-    /**
-     * After a network reset or removal, the wallet cannot learn the outcome
-     * of transactions sent to the old network.
-     */
-    async endNetwork(networkId: string) {
-      const network = networks.list().find((entry) => entry.id === networkId);
-      const stale = pending(networkId).filter(
-        (record) => record.networkHash !== network?.networkHash,
-      );
-      for (const record of stale)
-        await finish(record.hash, "unknown", NOTES.reset);
-    },
+    /** After a network reset or removal, end the records on the old network. */
+    endNetwork: () => endStale(),
 
     handleAlarm(name: string) {
       if (name === TRANSACTIONS_ALARM) void track();

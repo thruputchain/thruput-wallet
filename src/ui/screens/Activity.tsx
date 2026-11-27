@@ -12,7 +12,7 @@ const STATES: Record<TransactionState, { label: string; tone: string }> = {
   pending: { label: "Pending", tone: "text-muted-foreground" },
   succeeded: { label: "Succeeded", tone: "text-success" },
   failed: { label: "Failed", tone: "text-destructive" },
-  expired: { label: "Did not commit", tone: "text-destructive" },
+  expired: { label: "Expired", tone: "text-destructive" },
   unknown: { label: "Unknown", tone: "text-warning" },
 };
 

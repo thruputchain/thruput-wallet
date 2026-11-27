@@ -581,9 +581,9 @@ export function createProvider({
     }
     checkpoint();
     // Save before the broadcast, so that the wallet never loses track of it.
-    let hash: string;
+    let saved: { hash: string; created: boolean };
     try {
-      hash = await transactions.add({
+      saved = await transactions.add({
         networkId: scope.networkId,
         networkHash: scope.networkHash,
         account: scope.account,
@@ -597,10 +597,13 @@ export function createProvider({
         "The wallet could not save the transaction, so it did not send it. Sign it again.",
       );
     }
+    // Only this submission's own record may be removed: an earlier
+    // submission of the same bytes may have sent them.
+    const { hash, created } = saved;
     try {
       checkpoint();
     } catch (error) {
-      await transactions.remove(hash).catch(() => undefined);
+      if (created) await transactions.remove(hash).catch(() => undefined);
       throw error;
     }
     try {
@@ -610,7 +613,7 @@ export function createProvider({
       );
     } catch (error) {
       const outcome = sendOutcome(error);
-      if (outcome !== "unknown")
+      if (outcome === "refused" || (outcome === "notSubmitted" && created))
         await transactions.sendFailed(hash, outcome).catch(() => undefined);
       throw submissionError(error);
     } finally {

@@ -93,7 +93,7 @@ export function startBackground() {
   networks.onNetworkEnded((networkId) => {
     void connections.endNetwork(networkId).then(changed, changed);
     transactions
-      .endNetwork(networkId)
+      .endNetwork()
       .catch((error: unknown) =>
         console.error("Could not end the network's transactions", error),
       );
