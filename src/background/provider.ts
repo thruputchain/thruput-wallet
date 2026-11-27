@@ -485,7 +485,22 @@ export function createProvider({
       account: account.address,
       transaction: summary,
     });
+    // The user can take a while: the transaction may expire meanwhile.
+    const tip = await networks
+      .client()
+      .then((client) => client.getChainTip())
+      .catch(() => {
+        throw new WalletProviderError(
+          -32603,
+          "The wallet could not read the network. Try again.",
+        );
+      });
     checkpoint();
+    if (tip.blockHeight >= transaction.uniquifier.block_expiry_height)
+      throw new WalletProviderError(
+        -32602,
+        "The transaction expired while it waited",
+      );
     const result = await signFor(
       accounts,
       account,

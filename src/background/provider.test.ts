@@ -658,6 +658,19 @@ describe("signing", () => {
     expect(setup.opened).toEqual([]);
   });
 
+  it("signs nothing when the transaction expires while the user reviews it", async () => {
+    const setup = await connected();
+    const { reply, id } = await askToSign(setup);
+    setup.rpc.getChainTip.mockResolvedValue({
+      blockHeight: 100n,
+      blockHash: new Uint8Array(32),
+    });
+    setup.approvals.approve(id, []);
+    const { result, error } = await reply;
+    expect(result).toBeUndefined();
+    expect(error!.message).toContain("expired while it waited");
+  });
+
   it("refuses when it cannot read the chain tip", async () => {
     const setup = await connected();
     setup.rpc.getChainTip.mockRejectedValue(new Error("offline"));
