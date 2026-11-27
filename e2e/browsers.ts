@@ -197,7 +197,10 @@ async function launchFirefox(): Promise<WalletBrowser> {
         // rendering after a load or a reload.
         const button = await driver.wait(
           until.elementLocated(
-            By.xpath(`//button[normalize-space()='${text}']`),
+            // Icon buttons have only an accessible name.
+            By.xpath(
+              `//button[normalize-space()='${text}' or @aria-label='${text}']`,
+            ),
           ),
           ELEMENT_TIMEOUT_MS,
         );

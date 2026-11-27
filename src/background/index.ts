@@ -96,12 +96,10 @@ export function startBackground() {
   });
   networks.onNetworkEnded((networkId) => {
     void connections.endNetwork(networkId).then(changed, changed);
-    for (const ended of [tokens, airdrops])
-      ended
-        .endNetwork(networkId)
-        .catch((error: unknown) =>
-          console.error("Could not end the network's data", error),
-        );
+    Promise.all([tokens.endNetwork(networkId), airdrops.endNetwork()]).catch(
+      (error: unknown) =>
+        console.error("Could not end the network's data", error),
+    );
     transactions
       .endNetwork()
       .catch((error: unknown) =>
@@ -109,6 +107,9 @@ export function startBackground() {
       );
   });
   accounts.onReset(() => {
+    Promise.all([tokens.clear(), airdrops.clear()]).catch((error: unknown) =>
+      console.error("Could not clear tokens after a reset", error),
+    );
     void connections.clear().then(changed, changed);
   });
 

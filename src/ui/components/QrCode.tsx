@@ -2,12 +2,13 @@ import { useMemo } from "react";
 import { encode } from "uqr";
 
 /**
- * A QR code for text, drawn as SVG. It is decorative for screen readers:
- * the text it encodes is always shown next to it.
+ * A QR code for text, drawn as SVG. It is hidden from screen readers, so
+ * show the text it encodes next to it. The quiet zone is 4 modules, as the
+ * QR standard asks, so it reads on a dark page too.
  */
 export function QrCode({ text, size = 176 }: { text: string; size?: number }) {
   const { data, size: modules } = useMemo(
-    () => encode(text, { ecc: "M", border: 2 }),
+    () => encode(text, { ecc: "M", border: 4 }),
     [text],
   );
   // One path for all dark modules keeps the DOM small.

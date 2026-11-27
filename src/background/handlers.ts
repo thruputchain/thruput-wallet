@@ -116,22 +116,38 @@ export function createHandlers({
     revokeConnection: andState(({ origin }) => provider.revoke(origin)),
     getPortfolio: async () => {
       const account = selectedAddress();
+      const balances = await tokens.balances(account);
+      // The balances carry their network, so the page can tell if the
+      // selection changed meanwhile.
+      if (selectedAddress() !== account)
+        throw new WalletError("stale", "The account changed. Try again.");
       return {
         account,
-        ...(await tokens.balances(account)),
+        ...balances,
         faucet: airdrops.available(),
         airdropUnfinished: airdrops.hasUnfinished(account),
       };
     },
     addToken: async ({ address }) => {
       selectedAddress();
-      return tokens.add(address);
+      const started = session.epoch();
+      return tokens.add(address, () => session.assertEpoch(started));
     },
     removeToken: async ({ address }) => {
+      selectedAddress();
       await tokens.remove(address);
       return null;
     },
-    requestAirdrop: async () => airdrops.request(selectedAddress()),
+    requestAirdrop: async () => {
+      const started = session.epoch();
+      return airdrops.request(selectedAddress(), () =>
+        session.assertEpoch(started),
+      );
+    },
+    abandonAirdrop: async () => {
+      await airdrops.abandon(selectedAddress());
+      return null;
+    },
     listTransactions: async () => transactions.list(networks.selected().id),
     resendTransaction: async ({ hash }) => {
       // A broadcast needs an unlocked session, as approvals do. A lock while

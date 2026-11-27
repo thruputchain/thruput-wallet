@@ -4,7 +4,6 @@ import {
   hashFromBase58,
   isThruputError,
   toHex0x,
-  type RpcClient,
 } from "@thruputchain/client";
 import { requestAirdrop } from "@thruputchain/client/actions";
 import { WalletError } from "@/shared/errors";
@@ -14,7 +13,7 @@ import type { Store } from "./store";
 
 /** A faucet request whose outcome is not known yet. */
 interface UnfinishedAirdrop {
-  networkId: string;
+  /** The chain that the request went to. One chain, one attempt. */
   networkHash: string;
   /** The recipient address, base58. */
   account: string;
@@ -33,11 +32,13 @@ export interface AirdropsOptions {
  * Test tokens from a network's faucet. This module owns the `airdrops` key
  * in `storage.local`.
  *
- * Each request is bound to a client nonce, which the wallet saves before the
- * request. The wallet clears it only after a known success. After any other
- * result it keeps the nonce, and the user's next request uses it again: that
- * finishes the same attempt, so it can never fund twice. The wallet never
- * repeats a request by itself.
+ * The faucet binds each attempt to the recipient and a client nonce, on one
+ * chain. The wallet saves the nonce before the request, and clears it only
+ * when the outcome is known: a success, a failure that the receipt proves,
+ * or a failure before the faucet was called. After any other result it keeps
+ * the nonce, and the user's next request uses it again: that finishes the
+ * same attempt, so it cannot fund twice. The wallet never repeats a request
+ * by itself.
  */
 export function createAirdrops({
   store,
@@ -45,21 +46,23 @@ export function createAirdrops({
   request = requestAirdrop,
 }: AirdropsOptions) {
   const item = store.item<UnfinishedAirdrop[]>("local", "airdrops", []);
-  /** Accounts with a request in progress, by network and account. */
+  /** Requests in progress, by chain and account. */
   const inFlight = new Set<string>();
 
   const matches =
-    (networkId: string, networkHash: string, account: string) =>
-    (entry: UnfinishedAirdrop) =>
-      entry.networkId === networkId &&
-      entry.networkHash === networkHash &&
-      entry.account === account;
+    (networkHash: string, account: string) => (entry: UnfinishedAirdrop) =>
+      entry.networkHash === networkHash && entry.account === account;
 
   function unfinished(account: string): UnfinishedAirdrop | undefined {
-    const { id, networkHash } = networks.selected();
+    const { networkHash } = networks.selected();
     if (networkHash === null) return undefined;
-    return item.get().find(matches(id, networkHash, account));
+    return item.get().find(matches(networkHash, account));
   }
+
+  const forget = (networkHash: string, account: string) =>
+    item.update((draft) =>
+      draft.filter((entry) => !matches(networkHash, account)(entry)),
+    );
 
   return {
     /** Whether the selected network has a faucet. */
@@ -68,8 +71,14 @@ export function createAirdrops({
     /** Whether a request for an account has no known outcome yet. */
     hasUnfinished: (account: string) => unfinished(account) !== undefined,
 
-    /** Ask the faucet for test tokens for an account. */
-    async request(account: string): Promise<AirdropResult> {
+    /**
+     * Ask the faucet for test tokens for an account. `assertCurrent` throws
+     * if the session ended; it runs before each effect.
+     */
+    async request(
+      account: string,
+      assertCurrent: () => void = () => {},
+    ): Promise<AirdropResult> {
       const network = networks.selected();
       if (!network.capabilities.includes("airdrop"))
         throw new WalletError(
@@ -80,7 +89,7 @@ export function createAirdrops({
       const { networkHash } = networks.selected();
       if (networkHash === null || networks.selected().id !== network.id)
         throw new WalletError("networkChanged", "The network changed");
-      const key = `${network.id}:${networkHash}:${account}`;
+      const key = `${networkHash}:${account}`;
       if (inFlight.has(key))
         throw new WalletError(
           "invalidInput",
@@ -91,29 +100,33 @@ export function createAirdrops({
         // Reuse the nonce of an unfinished request, or save a new one first.
         let entry = unfinished(account);
         if (!entry) {
-          entry = {
-            networkId: network.id,
+          const saved = {
             networkHash,
             account,
             nonce: toHex0x(crypto.getRandomValues(new Uint8Array(32))),
           };
-          const saved = entry;
+          assertCurrent();
           await item.update((draft) => [...draft, saved]);
+          entry = saved;
         }
+        assertCurrent();
         let result;
         try {
-          result = await request(client as unknown as RpcClient, {
+          result = await request(client, {
             recipient: addressFromBase58(account),
             clientNonce: fromHex0x(entry.nonce),
             expectedNetworkHash: hashFromBase58(networkHash),
           });
         } catch (error) {
-          throw faucetError(error);
+          const failure = classify(error);
+          if (failure.final)
+            await forget(networkHash, account).catch(() => undefined);
+          throw new WalletError("unavailable", failure.message);
         }
-        await item.update((draft) =>
-          draft.filter(
-            (other) => !matches(network.id, networkHash, account)(other),
-          ),
+        // The tokens arrived. A failed clear only leaves a nonce whose next
+        // use finds the same finished attempt.
+        await forget(networkHash, account).catch((error: unknown) =>
+          console.error("Could not clear a finished faucet request", error),
         );
         return { amount: result.rawAmount.toString() };
       } finally {
@@ -121,39 +134,65 @@ export function createAirdrops({
       }
     },
 
-    /** Forget requests on a network that ended, or on its old identity. */
-    endNetwork: (networkId: string) => {
-      const network = networks.list().find((entry) => entry.id === networkId);
+    /**
+     * Forget an unfinished request, so that the next one is new. The old
+     * one may still fund the account, so this can fund twice.
+     */
+    async abandon(account: string) {
+      const { networkHash } = networks.selected();
+      if (networkHash !== null) await forget(networkHash, account);
+    },
+
+    /** Forget requests on chains that no network uses any more. */
+    endNetwork() {
+      const hashes = new Set(
+        networks.list().map((network) => network.networkHash),
+      );
       return item.update((draft) =>
-        draft.filter(
-          (entry) =>
-            entry.networkId !== networkId ||
-            entry.networkHash === network?.networkHash,
-        ),
+        draft.filter((entry) => hashes.has(entry.networkHash)),
       );
     },
+
+    /** Forget every request, after the wallet resets. */
+    clear: () => item.set([]),
   };
 }
 
 export type AirdropsModule = ReturnType<typeof createAirdrops>;
 
-/** A faucet failure for the user. The nonce stays, so asking again is safe. */
-function faucetError(error: unknown): WalletError {
-  if (isThruputError(error, "fundingStopped")) {
-    const last = error.context.lastResponse;
-    const retry =
-      last && "attemptStatus" in last && last.attemptStatus === "pending"
-        ? last.retryAfterSeconds
-        : undefined;
-    return new WalletError(
-      "unavailable",
+/**
+ * What a faucet failure means. `final` failures have a known outcome, so the
+ * wallet forgets their nonce. The others keep it, so that asking again
+ * finishes the same attempt.
+ */
+function classify(error: unknown): { final: boolean; message: string } {
+  // The SDK throws other errors before it calls the faucet.
+  if (!isThruputError(error, "fundingStopped"))
+    return {
+      final: true,
+      message: "This network's test-token faucet is not available.",
+    };
+  if (isThruputError(error.cause, "rpcIncompatible"))
+    return {
+      final: true,
+      message:
+        "The network's identity does not match. The wallet did not ask the faucet.",
+    };
+  if (error.transaction?.outcome === "failed")
+    return {
+      final: true,
+      message: "The faucet's transfer failed. You can ask again.",
+    };
+  const last = error.context.lastResponse;
+  const retry =
+    last && "attemptStatus" in last && last.attemptStatus === "pending"
+      ? last.retryAfterSeconds
+      : undefined;
+  return {
+    final: false,
+    message:
       retry === undefined
-        ? "The faucet did not finish this request. Ask again to check it: it cannot fund twice."
-        : `The faucet is busy. Ask again in ${retry} seconds: it cannot fund twice.`,
-    );
-  }
-  return new WalletError(
-    "unavailable",
-    "Could not reach the faucet. Ask again later: it cannot fund twice.",
-  );
+        ? "The faucet did not finish this request. Ask again to finish it: it cannot fund twice."
+        : `The faucet is busy. Ask again in ${retry} seconds to finish this request: it cannot fund twice.`,
+  };
 }

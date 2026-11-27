@@ -87,6 +87,34 @@ describe("tokens", () => {
     expect(tokens.list()).toEqual([]);
   });
 
+  it("refuses a symbol that claims to be the native token", async () => {
+    actions.readViews.mockResolvedValue({
+      stateBlockHeight: 1n,
+      results: [ok("Native Token"), ok("x"), ok(7n)],
+    });
+    const tokens = await start();
+    await expect(tokens.add(TOKEN)).rejects.toThrow("native token");
+  });
+
+  it("cuts metadata at whole characters", async () => {
+    actions.readViews.mockResolvedValue({
+      stateBlockHeight: 1n,
+      results: [ok("😀".repeat(20)), ok("x"), ok(2n)],
+    });
+    const tokens = await start();
+    expect((await tokens.add(TOKEN)).symbol).toBe("😀".repeat(16));
+  });
+
+  it("does not save a token after the session ends", async () => {
+    const tokens = await start();
+    await expect(
+      tokens.add(TOKEN, () => {
+        throw new Error("locked");
+      }),
+    ).rejects.toThrow("locked");
+    expect(tokens.list()).toEqual([]);
+  });
+
   it("cleans and shortens the metadata it shows", async () => {
     actions.readViews.mockResolvedValue({
       stateBlockHeight: 1n,
@@ -135,15 +163,33 @@ describe("tokens", () => {
       results: [ok(1_234_567n)],
     });
     expect(await tokens.balances(ACCOUNT)).toEqual({
+      networkId: "local",
+      networkHash: HASH,
       native: "25000000",
       tokens: [expect.objectContaining({ address: TOKEN, balance: "1234567" })],
     });
 
     client.getBalance.mockRejectedValue(new Error("offline"));
     actions.readViews.mockRejectedValue(new Error("offline"));
-    expect(await tokens.balances(ACCOUNT)).toEqual({
+    expect(await tokens.balances(ACCOUNT)).toMatchObject({
       native: null,
       tokens: [expect.objectContaining({ balance: null })],
     });
+  });
+
+  it("never mixes two networks in one portfolio", async () => {
+    const tokens = await start();
+    client.getBalance.mockImplementation(async () => {
+      selected = { id: "other", networkHash: HASH };
+      return { rawBalance: 1n };
+    });
+    await expect(tokens.balances(ACCOUNT)).rejects.toThrow("network changed");
+  });
+
+  it("forgets every token after a wallet reset", async () => {
+    const tokens = await start();
+    await tokens.add(TOKEN);
+    await tokens.clear();
+    expect(tokens.list()).toEqual([]);
   });
 });

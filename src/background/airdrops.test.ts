@@ -95,9 +95,89 @@ describe("airdrops", () => {
 
   it("never repeats a request by itself", async () => {
     const { airdrops, request } = await start();
-    request.mockRejectedValue(new Error("offline"));
-    await expect(airdrops.request(ACCOUNT)).rejects.toThrow("Ask again later");
+    request.mockRejectedValue(stopped());
+    await expect(airdrops.request(ACCOUNT)).rejects.toThrow();
     expect(request).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [
+      "the faucet was never called",
+      new Error("missing method"),
+      "not available",
+    ],
+    [
+      "the node is on another chain",
+      Object.assign(stopped(), {
+        cause: new ThruputError("rpcIncompatible", "network", {
+          context: { kind: "network" } as never,
+        }),
+      }),
+      "does not match",
+    ],
+    [
+      "the receipt proves the transfer failed",
+      Object.assign(stopped(), {
+        transaction: {
+          hash: new Uint8Array(32),
+          outcome: "failed",
+          reason: "aborted",
+        },
+      }),
+      "transfer failed",
+    ],
+  ])("forgets the nonce when %s", async (_, error, message) => {
+    const { airdrops, request, saved } = await start();
+    request.mockRejectedValueOnce(error);
+    await expect(airdrops.request(ACCOUNT)).rejects.toThrow(message);
+    expect(await saved()).toEqual([]);
+    expect(airdrops.hasUnfinished(ACCOUNT)).toBe(false);
+  });
+
+  it("keeps one attempt per chain, even across network records", async () => {
+    const { airdrops, request } = await start();
+    request.mockRejectedValueOnce(stopped());
+    await expect(airdrops.request(ACCOUNT)).rejects.toThrow();
+    // Another record for the same node, such as localhost and 127.0.0.1.
+    selected = { ...selected, id: "local-2", name: "Local again" };
+    expect(airdrops.hasUnfinished(ACCOUNT)).toBe(true);
+    request.mockResolvedValueOnce({ rawAmount: 1n });
+    await airdrops.request(ACCOUNT);
+    const [first, second] = request.mock.calls.map(([, options]) =>
+      toHex0x(options.clientNonce),
+    );
+    expect(second).toBe(first);
+  });
+
+  it("does not ask the faucet after the session ends", async () => {
+    const { airdrops, request, saved } = await start();
+    await expect(
+      airdrops.request(ACCOUNT, () => {
+        throw new Error("locked");
+      }),
+    ).rejects.toThrow("locked");
+    expect(request).not.toHaveBeenCalled();
+    expect(await saved()).toEqual([]);
+  });
+
+  it("starts a new request when the user abandons the old one", async () => {
+    const { airdrops, request } = await start();
+    request.mockRejectedValueOnce(stopped());
+    await expect(airdrops.request(ACCOUNT)).rejects.toThrow();
+    await airdrops.abandon(ACCOUNT);
+    expect(airdrops.hasUnfinished(ACCOUNT)).toBe(false);
+  });
+
+  it("still reports a success when the clear fails", async () => {
+    const { airdrops, request } = await start();
+    const set = vi.spyOn(fakeBrowser.storage.local, "set");
+    request.mockImplementationOnce(async () => {
+      // The nonce is saved. The write that clears it fails.
+      set.mockRejectedValueOnce(new Error("disk full"));
+      return { rawAmount: 7n };
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(airdrops.request(ACCOUNT)).resolves.toEqual({ amount: "7" });
   });
 
   it("says when the faucet asks to wait", async () => {
@@ -135,13 +215,21 @@ describe("airdrops", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("forgets unfinished requests on a network that was reset", async () => {
+  it("forgets unfinished requests on chains that no network uses", async () => {
     const { airdrops, request } = await start();
     request.mockRejectedValueOnce(stopped());
     await expect(airdrops.request(ACCOUNT)).rejects.toThrow();
-    selected.networkHash = "11111111111111111111111111111111";
-    await airdrops.endNetwork("local");
-    selected.networkHash = HASH;
+    await airdrops.endNetwork();
+    expect(airdrops.hasUnfinished(ACCOUNT)).toBe(true); // Still in use.
+
+    const reset = {
+      ...selected,
+      networkHash: "11111111111111111111111111111111",
+    };
+    const before = selected;
+    selected = reset;
+    await airdrops.endNetwork();
+    selected = before;
     expect(airdrops.hasUnfinished(ACCOUNT)).toBe(false);
   });
 });

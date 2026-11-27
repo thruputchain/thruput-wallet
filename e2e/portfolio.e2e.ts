@@ -12,6 +12,7 @@ import {
   parseUnits,
   prepareContractDeployment,
   rv32Contract,
+  toBase58,
 } from "@thruputchain/client";
 import { ERC20, ERC20Metadata } from "@thruputchain/client/contracts";
 import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
@@ -113,6 +114,6 @@ describe(`portfolio (${BROWSER})`, () => {
     await wallet.click("Add token");
     await wallet.fill("Contract address", addressToStrkey(deployment.address));
     await wallet.click("Add token");
-    await waitForText(wallet, "balance-tUSDC", "1.5");
+    await waitForText(wallet, `balance-${toBase58(deployment.address)}`, "1.5");
   });
 });

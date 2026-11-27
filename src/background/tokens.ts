@@ -9,7 +9,7 @@ import { readViews } from "@thruputchain/client/actions";
 import { ERC20, ERC20Metadata } from "@thruputchain/client/contracts";
 import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
 import { WalletError } from "@/shared/errors";
-import type { WalletToken } from "@/shared/messages";
+import type { WalletNetwork, WalletToken } from "@/shared/messages";
 import type { NetworksModule } from "./networks";
 import { clean } from "./preview-format";
 import type { Store } from "./store";
@@ -30,9 +30,15 @@ interface TrackedToken extends WalletToken {
   networkHash: string;
 }
 
+/** Characters that draw as nothing, such as fillers and joiners. */
+const BLANK = /[\p{Default_Ignorable_Code_Point}\p{White_Space}\uFFFD]/gu;
+
 /** Whether text has a character that shows, after cleaning. */
-const visible = (text: string) =>
-  clean(text).replaceAll("\uFFFD", "").trim() !== "";
+const visible = (text: string) => clean(text).replace(BLANK, "") !== "";
+
+/** Text from a contract: cleaned, trimmed and cut to whole characters. */
+const shown = (text: string, max: number) =>
+  Array.from(clean(text).trim()).slice(0, max).join("");
 
 export interface TokensOptions {
   store: Store;
@@ -48,9 +54,13 @@ export interface TokensOptions {
 export function createTokens({ store, networks }: TokensOptions) {
   const item = store.item<TrackedToken[]>("local", "tokens", []);
 
-  /** The tracked tokens on the selected network. */
-  function list(): WalletToken[] {
-    const { id, networkHash } = networks.selected();
+  /** The tracked tokens on a network, by default the selected one. */
+  function list(
+    {
+      id,
+      networkHash,
+    }: Pick<WalletNetwork, "id" | "networkHash"> = networks.selected(),
+  ): WalletToken[] {
     return item
       .get()
       .filter(
@@ -90,7 +100,9 @@ export function createTokens({ store, networks }: TokensOptions) {
     }
     const [symbol, name, decimals] = results;
     const places =
-      decimals.kind === "return" ? Number(decimals.value) : Number.NaN;
+      decimals.kind === "return" && typeof decimals.value === "bigint"
+        ? Number(decimals.value)
+        : Number.NaN;
     const text = symbol.kind === "return" ? symbol.value : null;
     if (
       typeof text !== "string" ||
@@ -101,11 +113,19 @@ export function createTokens({ store, networks }: TokensOptions) {
         "invalidInput",
         "This contract does not report a token symbol and decimals",
       );
+    // A token must not pass for the native token.
+    if (/native/i.test(text))
+      throw new WalletError(
+        "invalidInput",
+        "A token symbol cannot claim to be the native token",
+      );
     return {
-      symbol: clean(text).trim().slice(0, MAX_SYMBOL),
+      symbol: shown(text, MAX_SYMBOL),
       name:
-        name.kind === "return" && typeof name.value === "string"
-          ? clean(name.value).trim().slice(0, MAX_NAME) || null
+        name.kind === "return" &&
+        typeof name.value === "string" &&
+        visible(name.value)
+          ? shown(name.value, MAX_NAME)
           : null,
       decimals: places,
     };
@@ -115,7 +135,10 @@ export function createTokens({ store, networks }: TokensOptions) {
     list,
 
     /** Track a token by its contract address: base58 or a Z StrKey. */
-    async add(input: string): Promise<WalletToken> {
+    async add(
+      input: string,
+      assertCurrent: () => void = () => {},
+    ): Promise<WalletToken> {
       let address: ContractAddress;
       try {
         address = parseAddress(input.trim());
@@ -155,6 +178,7 @@ export function createTokens({ store, networks }: TokensOptions) {
         current.networkHash !== network.networkHash
       )
         throw new WalletError("networkChanged", "The network changed");
+      assertCurrent();
       await item.update((draft) => [
         ...draft.filter(
           (entry) =>
@@ -179,12 +203,24 @@ export function createTokens({ store, networks }: TokensOptions) {
     },
 
     /**
-     * The native balance and each tracked token's balance of an account, in
-     * base units. A balance that cannot be read is null.
+     * The native balance and each tracked token's balance of an account on
+     * the selected network, in base units. A balance that cannot be read is
+     * null. Throws `networkChanged` if the network changes meanwhile, so
+     * that the result never mixes two networks.
      */
     async balances(account: string) {
-      const tokens = list();
+      const network = networks.selected();
+      const tokens = list(network);
       const client = await networks.client();
+      const unchanged = () => {
+        const current = networks.selected();
+        if (
+          current.id !== network.id ||
+          current.networkHash !== network.networkHash
+        )
+          throw new WalletError("networkChanged", "The network changed");
+      };
+      unchanged();
       const address = addressFromBase58(account);
       const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
       const [native, tokenBalances] = await Promise.all([
@@ -213,7 +249,10 @@ export function createTokens({ store, networks }: TokensOptions) {
               )
               .catch(() => tokens.map(() => null)),
       ]);
+      unchanged();
       return {
+        networkId: network.id,
+        networkHash: network.networkHash,
         native,
         tokens: tokens.map((token, index) => ({
           ...token,
@@ -221,6 +260,9 @@ export function createTokens({ store, networks }: TokensOptions) {
         })),
       };
     },
+
+    /** Forget every token, after the wallet resets. */
+    clear: () => item.set([]),
 
     /** Forget tokens on a network that ended, or on its old identity. */
     endNetwork: (networkId: string) => {

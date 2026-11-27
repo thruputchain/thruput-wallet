@@ -1,10 +1,18 @@
 import { ArrowPathIcon, TrashIcon } from "@heroicons/react/16/solid";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatUnits } from "@thruputchain/client";
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import type { Portfolio } from "@/shared/messages";
+import { NATIVE_DECIMALS } from "@/shared/tokens";
 import { callWallet } from "@/shared/wallet";
-import { Address } from "../components/Address";
+import { Address, CopyButton } from "../components/Address";
 import { Button, IconButton } from "../components/Button";
 import { TextField } from "../components/Field";
 import { Notice } from "../components/Notice";
@@ -13,36 +21,58 @@ import { QrCode } from "../components/QrCode";
 import { displayAddress, shorten } from "../format";
 import { errorMessage, useLoadedState, useWalletAction } from "../wallet";
 
-/** The native token's decimal places. */
-const NATIVE_DECIMALS = 7;
-
 type View = "portfolio" | "receive" | "addToken";
 
 /** The selected account: what it holds, and ways to get more. */
 export function Home() {
   const [view, setView] = useState<View>("portfolio");
-  const back = () => setView("portfolio");
+  // After a sub-page, focus moves back to the account's title.
+  const [returned, setReturned] = useState(false);
+  const back = () => {
+    setReturned(true);
+    setView("portfolio");
+  };
   if (view === "receive") return <Receive onBack={back} />;
   if (view === "addToken") return <AddToken onBack={back} />;
-  return <Holdings go={setView} />;
+  return <Holdings go={setView} focusTitle={returned} />;
 }
 
 function usePortfolio() {
   const state = useLoadedState();
-  return useQuery({
+  const account = state.accounts.find(
+    (entry) => entry.id === state.selectedAccountId,
+  );
+  const query = useQuery({
     queryKey: [
       "wallet",
       "portfolio",
       state.network.id,
-      state.selectedAccountId,
+      state.network.networkHash,
+      account?.address,
     ],
     queryFn: () => callWallet("getPortfolio"),
     refetchInterval: 15_000,
   });
+  // Show balances only for the network and account that the page shows.
+  const matches =
+    query.data?.account === account?.address &&
+    query.data?.networkId === state.network.id &&
+    query.data?.networkHash === state.network.networkHash;
+  return { ...query, data: matches ? query.data : undefined };
 }
 
-function Holdings({ go }: { go: (view: View) => void }) {
+function Holdings({
+  go,
+  focusTitle,
+}: {
+  go: (view: View) => void;
+  focusTitle: boolean;
+}) {
   const titleId = useId();
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (focusTitle) title.current?.focus();
+  }, [focusTitle]);
   const state = useLoadedState();
   const portfolio = usePortfolio();
   const account = state.accounts.find(
@@ -53,6 +83,7 @@ function Holdings({ go }: { go: (view: View) => void }) {
     <section className="grid gap-4" aria-labelledby={titleId}>
       <div className="grid gap-1">
         <h1
+          ref={title}
           id={titleId}
           tabIndex={-1}
           className="text-lg font-semibold text-balance text-foreground focus-visible:outline-none"
@@ -81,6 +112,7 @@ function Holdings({ go }: { go: (view: View) => void }) {
           refreshing={portfolio.isFetching}
           onRefresh={() => void portfolio.refetch()}
           onAdd={() => go("addToken")}
+          onRemoved={() => title.current?.focus()}
         />
       )}
     </section>
@@ -92,11 +124,13 @@ function Balances({
   refreshing,
   onRefresh,
   onAdd,
+  onRemoved,
 }: {
   portfolio: Portfolio;
   refreshing: boolean;
   onRefresh: () => void;
   onAdd: () => void;
+  onRemoved: () => void;
 }) {
   const remove = useWalletAction("removeToken");
   return (
@@ -123,12 +157,17 @@ function Balances({
             symbol={token.symbol}
             detail={`${token.name ?? shorten(displayAddress(token.address))} · Unverified`}
             amount={amount(token.balance, token.decimals)}
-            testId={`balance-${token.symbol}`}
+            testId={`balance-${token.address}`}
             action={
               <IconButton
                 label={`Remove ${token.symbol}`}
                 disabled={remove.isPending}
-                onClick={() => remove.mutate({ address: token.address })}
+                onClick={() =>
+                  remove.mutate(
+                    { address: token.address },
+                    { onSuccess: onRemoved },
+                  )
+                }
               >
                 <TrashIcon className="size-4 fill-current" />
               </IconButton>
@@ -190,18 +229,18 @@ function BalanceRow({
 function Faucet({ unfinished }: { unfinished: boolean }) {
   const queryClient = useQueryClient();
   const request = useWalletAction("requestAirdrop");
+  const abandon = useWalletAction("abandonAirdrop");
+  const refresh = () =>
+    void queryClient.invalidateQueries({ queryKey: ["wallet", "portfolio"] });
+  const error = request.error ?? abandon.error;
   return (
     <>
       <Button
-        disabled={request.isPending}
-        onClick={() =>
-          request.mutate(undefined, {
-            onSettled: () =>
-              void queryClient.invalidateQueries({
-                queryKey: ["wallet", "portfolio"],
-              }),
-          })
-        }
+        disabled={request.isPending || abandon.isPending}
+        onClick={() => {
+          abandon.reset();
+          request.mutate(undefined, { onSettled: refresh });
+        }}
       >
         {request.isPending
           ? "Requesting…"
@@ -209,7 +248,7 @@ function Faucet({ unfinished }: { unfinished: boolean }) {
             ? "Finish test token request"
             : "Get test tokens"}
       </Button>
-      <div className="basis-full" aria-live="polite">
+      <div className="grid basis-full gap-2" aria-live="polite">
         {request.isSuccess && (
           <Notice>
             You received{" "}
@@ -217,8 +256,25 @@ function Faucet({ unfinished }: { unfinished: boolean }) {
             tokens.
           </Notice>
         )}
-        {request.error && (
-          <Notice tone="error">{errorMessage(request.error)}</Notice>
+        {error && <Notice tone="error">{errorMessage(error)}</Notice>}
+        {unfinished && !request.isPending && (
+          <Notice>
+            An earlier request has no known outcome. Finishing it cannot fund
+            twice.{" "}
+            <button
+              type="button"
+              className="font-medium underline"
+              disabled={abandon.isPending}
+              onClick={() => {
+                request.reset();
+                abandon.mutate(undefined, { onSettled: refresh });
+              }}
+            >
+              Start a new request
+            </button>{" "}
+            instead, if the faucet keeps refusing it. The old one may still
+            arrive.
+          </Notice>
         )}
       </div>
     </>
@@ -240,7 +296,18 @@ function Receive({ onBack }: { onBack: () => void }) {
       <div className="grid justify-items-center gap-4">
         <QrCode text={displayAddress(account.address)} />
       </div>
-      <Address address={account.address} />
+      <p
+        className="font-mono text-sm/5 break-all text-foreground"
+        data-testid="receive-address"
+      >
+        {displayAddress(account.address)}
+      </p>
+      <div>
+        <CopyButton
+          text={displayAddress(account.address)}
+          label="Copy address"
+        />
+      </div>
       <Notice>
         Use this address only on Thruput networks. The same Z address works on
         every Thruput network.

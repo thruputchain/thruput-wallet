@@ -92,6 +92,7 @@ export interface OperationOutputs {
   addToken: WalletToken;
   removeToken: null;
   requestAirdrop: AirdropResult;
+  abandonAirdrop: null;
   listTransactions: WalletTransaction[];
   resendTransaction: null;
   stopTransaction: null;
@@ -111,6 +112,9 @@ export interface WalletToken {
 export interface Portfolio {
   /** The account address, base58. */
   account: string;
+  /** The network that the balances are from. */
+  networkId: string;
+  networkHash: string | null;
   /** The native balance in base units, a decimal string. Null if unknown. */
   native: string | null;
   tokens: (WalletToken & {
@@ -325,6 +329,7 @@ export const operations = {
   addToken: v.strictObject({ address: text(128) }),
   removeToken: v.strictObject({ address: text(64) }),
   requestAirdrop: v.undefined(),
+  abandonAirdrop: v.undefined(),
   listTransactions: v.undefined(),
   resendTransaction: v.strictObject({ hash }),
   stopTransaction: v.strictObject({ hash }),
