@@ -1,26 +1,10 @@
-import { sha256 } from "@noble/hashes/sha2.js";
-import {
-  addressFromBase58,
-  Ed25519Signer,
-  fromHex0x,
-  hashFromBase58,
-  hashSignedTransaction,
-  isThruputError,
-  networkHash as toNetworkHash,
-  sendTransaction,
-  toBase58,
-  toHex0x,
-  type CoreThruputClient,
-  type Transaction,
-} from "@thruputchain/client";
+import type { CoreThruputClient } from "@thruputchain/client";
 import {
   assertWalletTransaction,
   MAX_DEFAULT_WALLET_CALLS,
   MAX_WALLET_ACCOUNTS,
   parseProviderRequest,
-  parseSignedTransactionHex,
   parseTransactionHex,
-  verifySignTransactionResult,
   WalletProviderError,
   type ProviderRequest,
   type SignTransactionResult,
@@ -28,10 +12,6 @@ import {
   type WalletCapabilities,
   type WalletSession,
 } from "@thruputchain/client/provider";
-import {
-  serializeSignedTransaction,
-  signTransaction,
-} from "@thruputchain/client/transaction";
 import { browser, type Browser } from "wxt/browser";
 import {
   CHANGE_MESSAGE,
@@ -49,6 +29,7 @@ import type { ApprovalsModule } from "./approvals";
 import type { ConnectionsModule } from "./connections";
 import type { NetworksModule } from "./networks";
 import { summaryOf, type PreviewsModule } from "./previews";
+import { signFor } from "./signing";
 import type { SessionModule } from "./session";
 import {
   signedDigest,
@@ -56,7 +37,11 @@ import {
   type SignedScope,
 } from "./signatures";
 import type { Store } from "./store";
-import type { TransactionsModule } from "./transactions";
+import {
+  sendFailureMessage,
+  TransactionNotSaved,
+  type TransactionsModule,
+} from "./transactions";
 
 /** A document that has used the wallet, so that it gets session changes. */
 interface KnownDocument {
@@ -69,9 +54,6 @@ interface KnownDocument {
 
 /** Documents are kept in `storage.session`, at most this many. */
 const MAX_DOCUMENTS = 256;
-
-/** A slow balance read must not hold up the approval window. */
-const BALANCE_TIMEOUT_MS = 5_000;
 
 export interface ProviderOptions {
   store: Store;
@@ -89,8 +71,6 @@ export interface ProviderOptions {
   sendChange?: (tabId: number, message: ChangeMessage) => Promise<unknown>;
   /** How long to wait for a tab to take a change. */
   changeTimeoutMs?: number;
-  /** How long to wait for the balance that the approval window shows. */
-  balanceTimeoutMs?: number;
 }
 
 /** A frozen or slow tab must not hold up changes for every other site. */
@@ -117,7 +97,6 @@ export function createProvider({
   sendChange = (tabId, message) =>
     browser.tabs.sendMessage(tabId, message, { frameId: 0 }),
   changeTimeoutMs = CHANGE_TIMEOUT_MS,
-  balanceTimeoutMs = BALANCE_TIMEOUT_MS,
 }: ProviderOptions) {
   const documents = store.item<KnownDocument[]>("session", "documents", []);
   /** Sites whose sign request is building its preview. */
@@ -439,7 +418,11 @@ export function createProvider({
     previewing.add(origin);
     let summary: TransactionSummary;
     try {
-      summary = await summarize(transaction, params.transaction, account);
+      summary = await previews.summarize(
+        transaction,
+        params.transaction,
+        account.address,
+      );
     } finally {
       previewing.delete(origin);
     }
@@ -457,7 +440,13 @@ export function createProvider({
       transaction: summary,
     });
     checkpoint();
-    const result = await sign(account, transaction, params);
+    const result = await signFor(
+      accounts,
+      account,
+      transaction,
+      params.transaction,
+      params.networkHash,
+    );
     // Before the write, so that an approval never outlives a lock that
     // cleared the others.
     checkpoint();
@@ -473,75 +462,6 @@ export function createProvider({
       throw error;
     }
     return result;
-  }
-
-  async function sign(
-    account: WalletAccount,
-    transaction: Transaction,
-    params: { networkHash: string; transaction: string },
-  ): Promise<SignTransactionResult> {
-    const seed = await accounts.seedFor(account.id);
-    let signed;
-    try {
-      signed = await signTransaction(
-        transaction,
-        [{ signer: Ed25519Signer.fromSeed(seed), publicKeyId: 0n }],
-        toNetworkHash(hashFromBase58(params.networkHash)),
-      );
-    } finally {
-      seed.fill(0);
-    }
-    // Check the result as an app would, so that a wallet bug can never hand
-    // out a signature that differs from what the user approved.
-    return verifySignTransactionResult(
-      {
-        signedTransaction: toHex0x(serializeSignedTransaction(signed)),
-        hash: toBase58(hashSignedTransaction(signed)),
-      },
-      params.transaction,
-      toWire(account),
-      params.networkHash,
-    );
-  }
-
-  /** What the approval window shows about a transaction. */
-  async function summarize(
-    transaction: Transaction,
-    hex: string,
-    account: WalletAccount,
-  ): Promise<TransactionSummary> {
-    const [balance, preview] = await Promise.all([
-      freeBalance(account.address),
-      previews.describe(transaction),
-    ]);
-    return {
-      // The transaction hash is the SHA-256 of its unsigned bytes.
-      hash: toBase58(sha256(fromHex0x(hex))),
-      computeLimit: transaction.invocation.gas_limit.toString(),
-      freeBalance: balance,
-      expiryHeight: transaction.uniquifier.block_expiry_height.toString(),
-      preview,
-    };
-  }
-
-  /**
-   * The account's free native balance in base units, or null if unknown. The
-   * time limit covers the whole lookup, including the network connection.
-   */
-  async function freeBalance(address: string): Promise<string | null> {
-    const signal = AbortSignal.timeout(balanceTimeoutMs);
-    const read = async () => {
-      const client = await networks.client();
-      const { rawBalance } = await client.getBalance(
-        { address: addressFromBase58(address) },
-        { signal },
-      );
-      return rawBalance.toString();
-    };
-    const timeout = new Promise<null>((resolve) =>
-      signal.addEventListener("abort", () => resolve(null), { once: true }),
-    );
-    return Promise.race([read().catch(() => null), timeout]);
   }
 
   /** Broadcast signed bytes that the user approved for this site, once. */
@@ -580,44 +500,24 @@ export function createProvider({
       throw submissionError(error);
     }
     checkpoint();
-    // Save before the broadcast, so that the wallet never loses track of it.
-    let saved: { hash: string; created: boolean };
+    // The record is saved before the broadcast, so that the wallet never
+    // loses track of it. A session change before the send stops it.
     try {
-      saved = await transactions.add({
-        networkId: scope.networkId,
-        networkHash: scope.networkHash,
-        account: scope.account,
-        origin,
-        summary: approval.summary,
-        signedTransaction: params.signedTransaction,
-      });
-    } catch {
-      throw new WalletProviderError(
-        -32603,
-        "The wallet could not save the transaction, so it did not send it. Sign it again.",
-      );
-    }
-    // Only this submission's own record may be removed: an earlier
-    // submission of the same bytes may have sent them.
-    const { hash, created } = saved;
-    try {
-      checkpoint();
-    } catch (error) {
-      if (created) await transactions.remove(hash).catch(() => undefined);
-      throw error;
-    }
-    try {
-      await sendTransaction(
+      await transactions.broadcast(
         client,
-        parseSignedTransactionHex(params.signedTransaction),
+        {
+          networkId: scope.networkId,
+          networkHash: scope.networkHash,
+          account: scope.account,
+          origin,
+          summary: approval.summary,
+          signedTransaction: params.signedTransaction,
+        },
+        checkpoint,
       );
     } catch (error) {
-      const outcome = sendOutcome(error);
-      if (outcome === "refused" || (outcome === "notSubmitted" && created))
-        await transactions.sendFailed(hash, outcome).catch(() => undefined);
+      if (error instanceof WalletProviderError) throw error;
       throw submissionError(error);
-    } finally {
-      void transactions.track();
     }
     return { hash: approval.hash };
   }
@@ -756,43 +656,13 @@ function toProviderError(error: unknown): WalletProviderError {
   return new WalletProviderError(-32603, "The wallet failed");
 }
 
-/**
- * The error for a failed submission. Only a refusal from the node proves that
- * the transaction was not accepted; any other failure after the send started
- * may still have reached the network.
- */
+/** The error for a failed submission, for the site. */
 export function submissionError(error: unknown): WalletProviderError {
   if (error instanceof WalletProviderError || error instanceof WalletError)
     return toProviderError(error);
-  switch (sendOutcome(error)) {
-    case "refused":
-      return new WalletProviderError(
-        -32603,
-        `The network refused the transaction: ${(error as Error).message.slice(0, 256)}`,
-      );
-    case "notSubmitted":
-      return new WalletProviderError(
-        -32603,
-        "The wallet did not send the transaction",
-      );
-    case "unknown":
-      return new WalletProviderError(
-        -32603,
-        "The wallet could not confirm the submission. Check the transaction hash before you try again.",
-      );
-  }
-}
-
-/**
- * What a failed send means, from the facts the SDK attaches. Only a refusal
- * from the node or a failure before dispatch proves that the transaction did
- * not reach the network.
- */
-function sendOutcome(error: unknown): "refused" | "notSubmitted" | "unknown" {
-  if (!isThruputError(error)) return "unknown";
-  if (error.transaction?.reason === "nodeRejected") return "refused";
-  if (error.transaction?.outcome === "notSubmitted") return "notSubmitted";
-  return "unknown";
+  if (error instanceof TransactionNotSaved)
+    return new WalletProviderError(-32603, `${error.message}. Sign it again.`);
+  return new WalletProviderError(-32603, sendFailureMessage(error));
 }
 
 function toErrorData(error: unknown): ProviderErrorData {

@@ -1,5 +1,5 @@
 import { ArrowPathIcon, TrashIcon } from "@heroicons/react/16/solid";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { formatUnits } from "@thruputchain/client";
 import {
   useEffect,
@@ -11,7 +11,6 @@ import {
 } from "react";
 import type { Portfolio } from "@/shared/messages";
 import { NATIVE_DECIMALS } from "@/shared/tokens";
-import { callWallet } from "@/shared/wallet";
 import { Address, CopyButton } from "../components/Address";
 import { Button, IconButton } from "../components/Button";
 import { TextField } from "../components/Field";
@@ -19,9 +18,11 @@ import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
 import { QrCode } from "../components/QrCode";
 import { displayAddress, shorten } from "../format";
+import { usePortfolio } from "../portfolio";
 import { errorMessage, useLoadedState, useWalletAction } from "../wallet";
+import { Send } from "./Send";
 
-type View = "portfolio" | "receive" | "addToken";
+type View = "portfolio" | "send" | "receive" | "addToken";
 
 /** The selected account: what it holds, and ways to get more. */
 export function Home() {
@@ -32,33 +33,10 @@ export function Home() {
     setReturned(true);
     setView("portfolio");
   };
+  if (view === "send") return <Send onBack={back} />;
   if (view === "receive") return <Receive onBack={back} />;
   if (view === "addToken") return <AddToken onBack={back} />;
   return <Holdings go={setView} focusTitle={returned} />;
-}
-
-function usePortfolio() {
-  const state = useLoadedState();
-  const account = state.accounts.find(
-    (entry) => entry.id === state.selectedAccountId,
-  );
-  const query = useQuery({
-    queryKey: [
-      "wallet",
-      "portfolio",
-      state.network.id,
-      state.network.networkHash,
-      account?.address,
-    ],
-    queryFn: () => callWallet("getPortfolio"),
-    refetchInterval: 15_000,
-  });
-  // Show balances only for the network and account that the page shows.
-  const matches =
-    query.data?.account === account?.address &&
-    query.data?.networkId === state.network.id &&
-    query.data?.networkHash === state.network.networkHash;
-  return { ...query, data: matches ? query.data : undefined };
 }
 
 function Holdings({
@@ -93,6 +71,9 @@ function Holdings({
         <Address address={account.address} />
       </div>
       <div className="flex flex-wrap gap-2">
+        <Button variant="primary" onClick={() => go("send")}>
+          Send
+        </Button>
         <Button onClick={() => go("receive")}>Receive</Button>
         {portfolio.data?.faucet && (
           // A new account or network starts with no request result.

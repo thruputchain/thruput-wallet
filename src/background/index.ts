@@ -14,6 +14,7 @@ import { createNetworks } from "./networks";
 import { createPreviews } from "./previews";
 import { createProvider } from "./provider";
 import { createRouter } from "./router";
+import { createSends } from "./sends";
 import { createSession } from "./session";
 import { createSettings } from "./settings";
 import { createSignedApprovals } from "./signatures";
@@ -52,6 +53,14 @@ export function startBackground() {
     networks,
     onChange: broadcast,
   });
+  const sends = createSends({
+    session,
+    accounts,
+    networks,
+    tokens,
+    previews,
+    transactions,
+  });
   const provider = createProvider({
     store,
     session,
@@ -84,11 +93,13 @@ export function startBackground() {
     // them too, in case the clear at lock failed. Waiting requests survive
     // an unlock: the approval window asks to unlock first.
     clearSignatures();
+    sends.clear();
     if (!session.isUnlocked()) approvals.endAll("The wallet locked");
     changed();
   });
   networks.onNetworkChange(() => {
     clearSignatures();
+    sends.clear();
     approvals.endAll("The network changed");
     // Records on the new network may wait for checks.
     void transactions.track();
@@ -124,6 +135,7 @@ export function startBackground() {
       transactions,
       tokens,
       airdrops,
+      sends,
     }),
     beforeHandle: session.touch,
     afterChange: changed,

@@ -118,11 +118,10 @@ async function start() {
     connections,
     approvals,
     signatures,
-    previews: createPreviews({ networks, accounts }),
+    previews: createPreviews({ networks, accounts, balanceTimeoutMs: 50 }),
     transactions,
     sendChange,
     changeTimeoutMs: 50,
-    balanceTimeoutMs: 50,
   });
   await store.load();
   await accounts.create(PHRASE, "correct horse");

@@ -160,6 +160,8 @@ export function createTokens({ store, networks }: TokensOptions) {
           "invalidInput",
           "The native token is always shown",
         );
+      // Connect first: the first use of Futurenet learns its identity.
+      const client = await networks.client();
       const network = networks.selected();
       if (network.networkHash === null)
         throw new WalletError("unavailable", "The network is not available");
@@ -170,7 +172,7 @@ export function createTokens({ store, networks }: TokensOptions) {
           "invalidInput",
           `A network can have at most ${MAX_TOKENS} tokens`,
         );
-      const metadata = await readMetadata(await networks.client(), address);
+      const metadata = await readMetadata(client, address);
       const token: TrackedToken = {
         networkId: network.id,
         networkHash: network.networkHash,
@@ -222,9 +224,10 @@ export function createTokens({ store, networks }: TokensOptions) {
      * that the result never mixes two networks.
      */
     async balances(account: string) {
+      // Connect first: the first use of Futurenet learns its identity.
+      const client = await networks.client();
       const network = networks.selected();
       const tokens = list(network);
-      const client = await networks.client();
       const unchanged = () => {
         const current = networks.selected();
         if (
@@ -233,7 +236,6 @@ export function createTokens({ store, networks }: TokensOptions) {
         )
           throw new WalletError("networkChanged", "The network changed");
       };
-      unchanged();
       const address = addressFromBase58(account);
       const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
       const [native, tokenBalances] = await Promise.all([

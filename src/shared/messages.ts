@@ -93,6 +93,8 @@ export interface OperationOutputs {
   removeToken: null;
   requestAirdrop: AirdropResult;
   abandonAirdrop: null;
+  prepareSend: PreparedSend;
+  confirmSend: { hash: string };
   listTransactions: WalletTransaction[];
   resendTransaction: null;
   stopTransaction: null;
@@ -128,6 +130,28 @@ export interface Portfolio {
    * next request finishes it, and cannot fund twice.
    */
   airdropUnfinished: boolean;
+}
+
+/** A transfer from the wallet, as the user enters it. */
+export interface SendRequest {
+  /** The token's contract address, base58, or null for the native token. */
+  token: string | null;
+  /** A Z StrKey or base58 address. */
+  recipient: string;
+  /** A decimal amount, such as "1.5". */
+  amount: string;
+}
+
+/** A transfer that waits for the user to confirm it. */
+export interface PreparedSend {
+  id: string;
+  /** The recipient as a Z StrKey. */
+  recipient: string;
+  /** The amount with its symbol, such as "1.5 tUSDC". */
+  amount: string;
+  /** What the user should know, such as a storage deposit. */
+  notes: string[];
+  transaction: TransactionSummary;
 }
 
 /** The outcome of a faucet request. */
@@ -330,6 +354,12 @@ export const operations = {
   removeToken: v.strictObject({ address: text(64) }),
   requestAirdrop: v.undefined(),
   abandonAirdrop: v.undefined(),
+  prepareSend: v.strictObject({
+    token: v.nullable(text(64)),
+    recipient: text(128),
+    amount: text(64),
+  }),
+  confirmSend: v.strictObject({ id: text(64) }),
   listTransactions: v.undefined(),
   resendTransaction: v.strictObject({ hash }),
   stopTransaction: v.strictObject({ hash }),

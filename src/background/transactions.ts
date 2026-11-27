@@ -1,11 +1,14 @@
 import {
+  addressToStrkey,
   assertTransactionSuccess,
   hashFromBase58,
   hashSignedTransaction,
   isThruputError,
   sendTransaction,
   toBase58,
+  type ContractAddress,
   type CoreThruputClient,
+  type RpcTransactionStatus,
   type TransactionReceipt,
 } from "@thruputchain/client";
 import { parseSignedTransactionHex } from "@thruputchain/client/provider";
@@ -224,8 +227,11 @@ export function createTransactions({
         await patch(record.hash, () => ({ dropped: true, note }));
       return;
     }
-    if (record.dropped)
-      await patch(record.hash, () => ({ dropped: false, note: null }));
+    // A missing storage deposit is the usual reason a block excludes a
+    // transaction. Say whose deposit it is.
+    const note = depositNote(status) ?? (record.dropped ? null : record.note);
+    if (record.dropped || note !== record.note)
+      await patch(record.hash, () => ({ dropped: false, note }));
     if (kind === "retry" && now() >= record.nextSendAt)
       await resendBytes(client, record.hash);
   }
@@ -369,6 +375,48 @@ export function createTransactions({
 
     track,
 
+    /**
+     * Save a record, run `beforeSend`, then send the bytes: the first and only
+     * broadcast that the wallet makes for them. If `beforeSend` throws, the
+     * record is removed and nothing is sent. Throws `TransactionNotSaved`,
+     * `beforeSend`'s error, or the SDK's send error.
+     */
+    async broadcast(
+      client: CoreThruputClient,
+      entry: NewTransaction,
+      beforeSend: () => void = () => {},
+    ): Promise<string> {
+      let saved: { hash: string; created: boolean };
+      try {
+        saved = await this.add(entry);
+      } catch (error) {
+        throw new TransactionNotSaved(error);
+      }
+      // Only this send's own record may be removed: an earlier send of the
+      // same bytes may have reached the network.
+      const { hash, created } = saved;
+      try {
+        beforeSend();
+      } catch (error) {
+        if (created) await this.remove(hash).catch(() => undefined);
+        throw error;
+      }
+      try {
+        await sendTransaction(
+          client,
+          parseSignedTransactionHex(entry.signedTransaction),
+        );
+      } catch (error) {
+        const outcome = sendOutcome(error);
+        if (outcome === "refused" || (outcome === "notSubmitted" && created))
+          await this.sendFailed(hash, outcome).catch(() => undefined);
+        throw error;
+      } finally {
+        void track();
+      }
+      return hash;
+    },
+
     /** Record that the first send failed, from what the SDK knows. */
     async sendFailed(hash: string, outcome: "notSubmitted" | "refused") {
       if (outcome === "notSubmitted") {
@@ -463,6 +511,63 @@ export function createTransactions({
 }
 
 export type TransactionsModule = ReturnType<typeof createTransactions>;
+
+/** The wallet could not save a record, so it did not send the transaction. */
+export class TransactionNotSaved extends Error {
+  override readonly name = "TransactionNotSaved";
+  constructor(cause: unknown) {
+    super(
+      cause instanceof WalletError && cause.code === "forbidden"
+        ? cause.message
+        : "The wallet could not save the transaction, so it did not send it",
+      { cause },
+    );
+  }
+}
+
+/**
+ * What a failed send means, from the facts the SDK attaches. Only a refusal
+ * from the node or a failure before dispatch proves that the transaction did
+ * not reach the network.
+ */
+export function sendOutcome(
+  error: unknown,
+): "refused" | "notSubmitted" | "unknown" {
+  if (!isThruputError(error)) return "unknown";
+  if (error.transaction?.reason === "nodeRejected") return "refused";
+  if (error.transaction?.outcome === "notSubmitted") return "notSubmitted";
+  return "unknown";
+}
+
+/** A failed send, for the user. */
+export function sendFailureMessage(error: unknown): string {
+  if (error instanceof TransactionNotSaved) return error.message;
+  switch (sendOutcome(error)) {
+    case "refused":
+      return `The network refused the transaction: ${(error as Error).message.slice(0, 256)}`;
+    case "notSubmitted":
+      return "The wallet did not send the transaction";
+    case "unknown":
+      return "The wallet could not confirm the submission. Check the transaction hash before you try again.";
+  }
+}
+
+/**
+ * A note when the node excluded a transaction because an address could not
+ * pay a storage deposit, or null.
+ */
+function depositNote(status: RpcTransactionStatus): string | null {
+  const failure =
+    "recentFailure" in status ? status.recentFailure?.cause : undefined;
+  if (
+    !failure ||
+    !("kind" in failure) ||
+    failure.kind !== "dbConflict" ||
+    failure.conflict.code !== "insufficientFunds"
+  )
+    return null;
+  return `A block left this transaction out: ${addressToStrkey(failure.conflict.address as ContractAddress)} lacks the native tokens for a storage deposit. The wallet sends it again until it expires.`;
+}
 
 /** A receipt's final state. A value this client does not know is `unknown`. */
 function outcomeOf(receipt: TransactionReceipt): TransactionState {
