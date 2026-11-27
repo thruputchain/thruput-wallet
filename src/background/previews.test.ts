@@ -40,6 +40,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountsModule } from "./accounts";
 import type { NetworksModule } from "./networks";
+import { encodeAuthTokenNode } from "./fixtures/auth-token";
 import { createPreviews, summaryOf } from "./previews";
 
 const actions = vi.hoisted(() => ({
@@ -214,6 +215,7 @@ describe("previews", () => {
         ],
         raw: null,
         computeLimit: "500000",
+        tokens: [],
       },
     ]);
   });
@@ -647,5 +649,85 @@ describe("previews", () => {
         ),
       ),
     ).toBe("2 calls");
+  });
+
+  it("shows the grants that a wallet call mints, and the tokens each call gets", async () => {
+    const one = createDefaultWalletBatchInvocation(ME, {
+      invocations: [votingCall("open_poll", [1n])],
+      gasLimit: G,
+    });
+    const { calls } = createContractCallDecoder(DefaultWalletSpec)(one)!
+      .args as { calls: Record<string, unknown>[] };
+    const grant = encodeAuthTokenNode({
+      consumer: VOTING_ADDRESS,
+      payload: new Uint8Array([0xab]),
+      children: [{ consumer: ME, payload: new Uint8Array(), children: [] }],
+    });
+    const root = DefaultWallet.v0_1.execute.invocation(ME, G, {
+      mints: [grant],
+      calls: [
+        {
+          ...calls[0],
+          tokens: [
+            { case: "Minted", value: [0n] },
+            { case: "Returned", value: { call: 0n, index: 1n } },
+          ],
+        },
+      ],
+    } as never);
+    const preview = await setup().describe(
+      createTransaction({
+        invocation: root,
+        uniquifier: { block_expiry_height: blockHeight(100n), nonce: 1n },
+        contracts_to_deploy: [],
+        auth_claim: account.authClaim,
+      }),
+    );
+    expect(preview).toMatchObject({
+      action: "execute",
+      grants: [
+        {
+          consumer: strkey(VOTING_ADDRESS),
+          consumerName: null,
+          payload: "0xab",
+          children: [
+            {
+              consumer: strkey(ME),
+              consumerName: "Main",
+              payload: "0x",
+              children: [],
+            },
+          ],
+        },
+      ],
+      calls: [
+        {
+          method: "Voting.open_poll",
+          tokens: ["Grant 1", "Token 2 from call 1"],
+        },
+      ],
+    });
+  });
+
+  it("cannot read a wallet call whose grant is malformed", async () => {
+    const one = createDefaultWalletBatchInvocation(ME, {
+      invocations: [votingCall("open_poll", [1n])],
+      gasLimit: G,
+    });
+    const { calls } = createContractCallDecoder(DefaultWalletSpec)(one)!
+      .args as { calls: unknown[] };
+    const root = DefaultWallet.v0_1.execute.invocation(ME, G, {
+      mints: [new Uint8Array([1, 2, 3])],
+      calls,
+    } as never);
+    const preview = await setup().describe(
+      createTransaction({
+        invocation: root,
+        uniquifier: { block_expiry_height: blockHeight(100n), nonce: 1n },
+        contracts_to_deploy: [],
+        auth_claim: account.authClaim,
+      }),
+    );
+    expect(preview).toMatchObject({ action: "unknown", grants: [] });
   });
 });

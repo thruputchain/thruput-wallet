@@ -110,6 +110,17 @@ describe(`sign and submit (${BROWSER})`, () => {
     await waitForText(dapp, "result", `submitted ${hash}`);
   });
 
+  it("warns about a wallet call that grants authority", async () => {
+    const approval = await requestSignature("Sign grant");
+    const text = await approval.bodyText();
+    expect(text).toContain("grants authority in your account's name");
+    expect(text).toContain("Grant 1");
+    expect(text).toContain("0x010203");
+    expect(text).toContain("Gets Grant 1");
+    await decide(approval, "Sign");
+    await waitForText(dapp, "result", "signed");
+  });
+
   it("ends the request when the page navigates", async () => {
     const approval = await requestSignature();
     await dapp.reload();

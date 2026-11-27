@@ -1,5 +1,6 @@
 import {
   addressToStrkey,
+  createInvocation,
   deriveEntrypointID,
   formatUnits,
   hashContract,
@@ -27,8 +28,18 @@ import {
   ERC20Spec,
 } from "@thruputchain/client/contracts";
 import { MAX_DEFAULT_WALLET_CALLS } from "@thruputchain/client/provider";
-import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
-import type { CallPreview, TransactionPreview } from "@/shared/messages";
+import {
+  calldata,
+  contractEntrypointID,
+  gasAmount,
+  NATIVE_TOKEN_ADDRESS,
+} from "@thruputchain/protocol";
+import type {
+  CallPreview,
+  GrantPreview,
+  TransactionPreview,
+} from "@/shared/messages";
+import { decodeAuthTokenNode, type AuthTokenNode } from "./auth-tokens";
 import type { AccountsModule } from "./accounts";
 import type { NetworksModule } from "./networks";
 import {
@@ -127,6 +138,7 @@ const UNREADABLE: TransactionPreview = {
   omitted: 0,
   deployment: null,
   attachedCode: [],
+  grants: [],
   truncated: false,
 };
 
@@ -299,6 +311,7 @@ export function createPreviews({
         arguments: [],
         raw: null,
         computeLimit: call.gas_limit.toString(),
+        tokens: [],
       };
       let decoded: ReturnType<NonNullable<Contract["decode"]>> = null;
       try {
@@ -347,14 +360,24 @@ export function createPreviews({
     const root = transaction.invocation;
     const rootContract = await read(root.invoked_address, "root");
     const unwrapped = rootContract.wallet ? walletRequests(root) : null;
-    const calls = unwrapped?.calls ?? [root];
+    const calls = unwrapped?.calls ?? [{ invocation: root, tokens: [] }];
     const shown = calls.slice(0, MAX_DEFAULT_WALLET_CALLS);
     const attached = transaction.contracts_to_deploy;
     if (attached.length > MAX_ATTACHED) limits.cut();
     const previews = await Promise.all(
-      shown.map((call) => describeCall(call, unwrapped ? "nested" : "root")),
+      shown.map(async ({ invocation, tokens }) => ({
+        ...(await describeCall(invocation, unwrapped ? "nested" : "root")),
+        tokens,
+      })),
     );
+    const grant = (node: AuthTokenNode): GrantPreview => ({
+      consumer: addressToStrkey(node.consumer as ContractAddress),
+      consumerName: label(node.consumer as ContractAddress) ?? null,
+      payload: formatBytes(node.payload, limits),
+      children: node.children.map(grant),
+    });
     return {
+      grants: (unwrapped?.mints ?? []).map(grant),
       action: unwrapped?.action ?? "unknown",
       calls: previews,
       omitted: calls.length - shown.length,
@@ -388,30 +411,79 @@ export function summaryOf(preview: TransactionPreview): string {
 
 const decodeWallet = createContractCallDecoder(DefaultWalletSpec);
 
+/** A call inside a DefaultWallet root, and the auth tokens it gets. */
+interface WalletCall {
+  invocation: Invocation;
+  tokens: string[];
+}
+
+/** A token reference in a wallet call, as the SDK's spec decoder gives it. */
+type TokenRef =
+  | { case: "Minted"; value: readonly [bigint] }
+  | { case: "Returned"; value: { call: bigint; index: bigint } };
+
+/** A token reference in words, such as "Grant 1". */
+function tokenLabel(ref: TokenRef): string {
+  return ref.case === "Minted"
+    ? `Grant ${ref.value[0] + 1n}`
+    : `Token ${ref.value.index + 1n} from call ${ref.value.call + 1n}`;
+}
+
 /**
  * The calls inside a DefaultWallet root, or null if the wallet cannot read
- * it. The SDK refuses roots that mint or forward auth tokens.
+ * it. `execute` is decoded with the wallet's spec, so the preview also sees
+ * the auth tokens that it mints and forwards.
  */
-function walletRequests(root: Invocation) {
+function walletRequests(root: Invocation): {
+  action: "execute" | "deploy";
+  calls: WalletCall[];
+  deployment: TransactionPreview["deployment"];
+  mints: AuthTokenNode[];
+} | null {
   try {
-    const requests = decodeDefaultWalletRequests(root);
-    if (!requests) return null;
-    if (requests.wrapper === "DefaultWallet.execute")
-      return {
-        action: "execute" as const,
-        calls: requests.requestedCalls,
-        deployment: null,
+    const decoded = decodeWallet(root);
+    if (decoded?.methodName === "execute") {
+      const { mints, calls } = decoded.args as {
+        mints: Uint8Array[];
+        calls: {
+          target: ContractAddress;
+          entrypoint: Uint8Array;
+          gas_limit: bigint;
+          calldata: Uint8Array;
+          tokens: TokenRef[];
+        }[];
       };
-    const { contract_hash: codeHash, amount } = decodeWallet(root)?.args ?? {};
+      return {
+        action: "execute",
+        calls: calls.map((call) => ({
+          invocation: createInvocation({
+            invoked_address: call.target,
+            entrypoint: contractEntrypointID(call.entrypoint),
+            gas_limit: gasAmount(call.gas_limit),
+            calldata: calldata(call.calldata),
+          }),
+          tokens: call.tokens.map(tokenLabel),
+        })),
+        deployment: null,
+        mints: mints.map(decodeAuthTokenNode),
+      };
+    }
+    const requests = decodeDefaultWalletRequests(root);
+    if (requests?.wrapper !== "DefaultWallet.deploy") return null;
+    const { contract_hash: codeHash, amount } = decoded?.args ?? {};
     if (!(codeHash instanceof Uint8Array) || typeof amount !== "bigint")
       return null;
     return {
-      action: "deploy" as const,
-      calls: requests.requestedCalls,
+      action: "deploy",
+      calls: requests.requestedCalls.map((invocation) => ({
+        invocation,
+        tokens: [],
+      })),
       deployment: {
         codeHash: toBase58(codeHash),
         funding: `${formatUnits(amount, NATIVE_DECIMALS)} ${NATIVE_SYMBOL}`,
       },
+      mints: [],
     };
   } catch {
     return null;
