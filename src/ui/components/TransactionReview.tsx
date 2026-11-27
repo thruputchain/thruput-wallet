@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { formatUnits } from "@thruputchain/client";
 import type { TransactionSummary } from "@/shared/messages";
 import { NATIVE_DECIMALS } from "@/shared/tokens";
-import { displayAddress, formatCount, shorten } from "../format";
+import { displayAddress, expiresIn, formatCount, shorten } from "../format";
 import { Notice } from "./Notice";
 import { TransactionPreview } from "./TransactionPreview";
 
@@ -65,6 +65,8 @@ export function TransactionReview({
         </Detail>
         <Detail label="Expires after block">
           {formatCount(transaction.expiryHeight)}
+          {transaction.blocksLeft !== null &&
+            ` (${expiresIn(BigInt(transaction.blocksLeft))})`}
         </Detail>
       </dl>
       <TransactionPreview preview={transaction.preview} />

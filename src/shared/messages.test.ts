@@ -1,3 +1,5 @@
+import fc from "fast-check";
+import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 import {
   createUiRequest,
@@ -7,6 +9,7 @@ import {
   operations,
   PASSIVE_OPERATIONS,
   READ_OPERATIONS,
+  type Operation,
 } from "./messages";
 
 describe("messages", () => {
@@ -23,5 +26,20 @@ describe("messages", () => {
     for (const op of READ_OPERATIONS) expect(operations).toHaveProperty(op);
     for (const op of PASSIVE_OPERATIONS)
       expect(READ_OPERATIONS.has(op)).toBe(true);
+  });
+});
+
+describe("operation schemas, on any input", () => {
+  it("check any value without throwing", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...(Object.keys(operations) as Operation[])),
+        fc.anything({ withNullPrototype: true, withObjectString: true }),
+        (op, input) => {
+          v.safeParse(operations[op], input);
+        },
+      ),
+      { numRuns: 3_000 },
+    );
   });
 });

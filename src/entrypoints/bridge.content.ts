@@ -23,7 +23,9 @@ export default defineContentScript({
   matches: ["http://*/*", "https://*/*"],
   runAt: "document_start",
   main() {
-    if (window !== window.top) return;
+    // Only a top-level document with a real origin. A sandboxed document
+    // has an opaque origin, and must not act for the site that serves it.
+    if (window !== window.top || window.origin !== location.origin) return;
 
     const documentId = crypto.randomUUID();
     const pending = new Set<string>();

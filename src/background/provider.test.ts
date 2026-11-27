@@ -13,6 +13,7 @@ import {
   toHex0x,
   type CoreThruputClient,
 } from "@thruputchain/client";
+import fc from "fast-check";
 import { ERC20 } from "@thruputchain/client/contracts";
 import {
   parseWalletCapabilities,
@@ -32,6 +33,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Browser } from "wxt/browser";
 import { fakeBrowser } from "wxt/testing/fake-browser";
 import {
+  MAX_PENDING_REQUESTS,
   PORT_NAME,
   type ChangeMessage,
   type PortReply,
@@ -43,7 +45,12 @@ import { createConnections } from "./connections";
 import { deriveSeed } from "./keys";
 import { createNetworks } from "./networks";
 import { createPreviews } from "./previews";
-import { createProvider, submissionError, trustedOrigin } from "./provider";
+import {
+  createProvider,
+  MAX_EXPIRY_BLOCKS,
+  submissionError,
+  trustedOrigin,
+} from "./provider";
 import { createSession } from "./session";
 import { createSettings } from "./settings";
 import { createSignedApprovals } from "./signatures";
@@ -62,6 +69,10 @@ function fakeClient() {
   return {
     discovery: { network: { networkHash: hashFromBase58(HASH) } },
     getBalance: vi.fn(async () => ({ rawBalance: 10_000_000n })),
+    getChainTip: vi.fn(async () => ({
+      blockHeight: 10n,
+      blockHash: new Uint8Array(32),
+    })),
     sendTransaction: vi.fn(
       async ({ signedTransaction }: { signedTransaction: Uint8Array }) => ({
         admission: "accepted",
@@ -74,7 +85,7 @@ function fakeClient() {
 }
 
 /** The background modules, with a fake RPC and a fake approval window. */
-async function start() {
+async function start({ ready }: { ready?: () => Promise<void> } = {}) {
   const rpc = fakeClient();
   const store = createStore();
   const settings = createSettings(store);
@@ -105,6 +116,11 @@ async function start() {
     },
     closeWindow: async () => {},
   });
+  const previews = createPreviews({
+    networks,
+    accounts,
+    balanceTimeoutMs: 50,
+  });
   const events: string[] = [];
   const sendChange = vi.fn(async (_tabId: number, message: ChangeMessage) => {
     events.push(`change:${message.session.accounts.length}`);
@@ -118,10 +134,11 @@ async function start() {
     connections,
     approvals,
     signatures,
-    previews: createPreviews({ networks, accounts, balanceTimeoutMs: 50 }),
+    previews,
     transactions,
     sendChange,
     changeTimeoutMs: 50,
+    ...(ready && { ready }),
   });
   await store.load();
   await accounts.create(PHRASE, "correct horse");
@@ -135,6 +152,7 @@ async function start() {
     signatures,
     transactions,
     provider,
+    previews,
     rpc,
     opened,
     events,
@@ -189,7 +207,8 @@ function openPort(
     replies,
     /** Send a request and wait for its reply. */
     async request(request: unknown): Promise<PortReply> {
-      const id = `${++counter}${crypto.randomUUID().slice(1)}`;
+      // The first digit orders events in tests; the ID stays a UUID.
+      const id = `${++counter % 10}${crypto.randomUUID().slice(1)}`;
       send({ type: "request", id, request });
       await vi.waitFor(() => {
         if (!replies.some((reply) => reply.id === id)) throw new Error("wait");
@@ -560,7 +579,11 @@ function signerFor(index: number) {
 }
 
 /** An unsigned DefaultWallet transaction from a derived account, as hex. */
-function unsignedTransaction(index: number, computeLimit = 1_000_000n) {
+function unsignedTransaction(
+  index: number,
+  computeLimit = 1_000_000n,
+  expiry = 100n,
+) {
   const account = createPubkeyAccount({ signer: signerFor(index), nonce: 0n });
   const transfer = ERC20.v0_1.transfer.call({
     address: NATIVE_TOKEN_ADDRESS,
@@ -573,7 +596,7 @@ function unsignedTransaction(index: number, computeLimit = 1_000_000n) {
       gasLimit: gasAmount(computeLimit),
     }),
     uniquifier: {
-      block_expiry_height: blockHeight(100n),
+      block_expiry_height: blockHeight(expiry),
       nonce: BigInt(Math.floor(Math.random() * 1e9)),
     },
     contracts_to_deploy: [],
@@ -612,6 +635,66 @@ describe("signing", () => {
     await vi.waitFor(() => expect(setup.opened).toHaveLength(opened + 1));
     return { reply, id: setup.opened.at(-1)! };
   }
+
+  it.each([
+    [
+      "an expiry too far away",
+      10n + MAX_EXPIRY_BLOCKS + 1n,
+      "within 1800 blocks",
+    ],
+    ["an expired transaction", 10n, "has expired"],
+  ])("refuses %s before it opens a window", async (_name, expiry, message) => {
+    const setup = await connected();
+    const { error } = await setup.page.request({
+      method: "signTransaction",
+      params: {
+        account: setup.list[0]!.address,
+        networkHash: HASH,
+        transaction: unsignedTransaction(0, 1_000_000n, expiry),
+      },
+    });
+    expect(error).toMatchObject({ code: -32602 });
+    expect(error!.message).toContain(message);
+    expect(setup.opened).toEqual([]);
+  });
+
+  it("refuses when it cannot read the chain tip", async () => {
+    const setup = await connected();
+    setup.rpc.getChainTip.mockRejectedValue(new Error("offline"));
+    const { error } = await setup.page.request({
+      method: "signTransaction",
+      params: {
+        account: setup.list[0]!.address,
+        networkHash: HASH,
+        transaction: unsignedTransaction(0),
+      },
+    });
+    expect(error).toMatchObject({ code: -32603 });
+    expect(setup.opened).toEqual([]);
+  });
+
+  it("refuses calls or grants that the preview cannot show", async () => {
+    const setup = await connected();
+    const summarize = setup.previews.summarize.bind(setup.previews);
+    for (const hidden of [{ omitted: 1 }, { omittedGrants: 1 }]) {
+      vi.spyOn(setup.previews, "summarize").mockImplementationOnce(
+        async (...args) => {
+          const summary = await summarize(...args);
+          return { ...summary, preview: { ...summary.preview, ...hidden } };
+        },
+      );
+      const { error } = await setup.page.request({
+        method: "signTransaction",
+        params: {
+          account: setup.list[0]!.address,
+          networkHash: HASH,
+          transaction: unsignedTransaction(0),
+        },
+      });
+      expect(error).toMatchObject({ code: -32602 });
+    }
+    expect(setup.opened).toEqual([]);
+  });
 
   /** Ask to sign, approve, and return the result. */
   async function signed(
@@ -659,6 +742,7 @@ describe("signing", () => {
         computeLimit: "1000000",
         freeBalance: "10000000",
         expiryHeight: "100",
+        blocksLeft: "90",
       },
     });
     setup.approvals.approve(id, []);
@@ -1120,4 +1204,103 @@ describe("signing", () => {
       { code: 4100 },
     );
   });
+});
+
+describe("provider limits", () => {
+  it("limits the requests that wait on one port", async () => {
+    let release!: () => void;
+    const loaded = new Promise<void>((resolve) => (release = resolve));
+    const setup = await start({ ready: () => loaded });
+    const page = openPort(setup.provider, setup.events);
+    for (let i = 0; i < MAX_PENDING_REQUESTS + 1; i++)
+      page.send({
+        type: "request",
+        id: crypto.randomUUID(),
+        request: { method: "getSession" },
+      });
+    await vi.waitFor(() => expect(page.replies).toHaveLength(1));
+    expect(page.replies[0]!.error).toMatchObject({ code: -32002 });
+    release();
+    await vi.waitFor(() =>
+      expect(page.replies).toHaveLength(MAX_PENDING_REQUESTS + 1),
+    );
+  });
+
+  it("keeps one document per tab, so a reload loop pushes out no other site", async () => {
+    const setup = await start();
+    const older = crypto.randomUUID();
+    const newer = crypto.randomUUID();
+    const first = openPort(
+      setup.provider,
+      setup.events,
+      {},
+      { documentId: older },
+    );
+    const connecting = first.request({ method: "connect" });
+    await vi.waitFor(() => expect(setup.opened).toHaveLength(1));
+    setup.approvals.approve(setup.opened[0]!, [setup.accounts.list()[0]!.id]);
+    await connecting;
+    const second = openPort(
+      setup.provider,
+      setup.events,
+      {},
+      { documentId: newer },
+    );
+    await second.request({ method: "getSession" });
+    setup.sendChange.mockClear();
+    await setup.session.lock();
+    await setup.provider.publish();
+    const sentTo = setup.sendChange.mock.calls.map(
+      ([, message]) => message.documentId,
+    );
+    expect(sentTo).toContain(newer);
+    expect(sentTo).not.toContain(older);
+  });
+});
+
+describe("provider, on any port message", () => {
+  it("ignores malformed port messages, and keeps serving the page", async () => {
+    const setup = await start();
+    const page = openPort(setup.provider, setup.events);
+    fc.assert(
+      fc.property(fc.anything(), (message) => {
+        page.send(message as PortRequest);
+      }),
+      { numRuns: 500 },
+    );
+    expect(setup.opened).toEqual([]);
+    const { result } = await page.request({ method: "getSession" });
+    expect(result).toMatchObject({ accounts: [] });
+  });
+
+  it("answers any request with a result or an error, and opens no approval", async () => {
+    const setup = await start();
+    const page = openPort(setup.provider, setup.events);
+    const request = fc.record(
+      {
+        // Not connect: a valid connect rightly waits for the user.
+        method: fc.oneof(
+          fc.constantFrom(
+            "getSession",
+            "disconnect",
+            "signTransaction",
+            "submitTransaction",
+            "__proto__",
+          ),
+          fc.string(),
+        ),
+        params: fc.anything(),
+      },
+      { requiredKeys: ["method"] },
+    );
+    await fc.assert(
+      fc.asyncProperty(fc.oneof(fc.anything(), request), async (value) => {
+        const reply = await page.request(value);
+        expect("result" in reply || "error" in reply).toBe(true);
+        if (reply.error) expect(typeof reply.error.code).toBe("number");
+      }),
+      { numRuns: 100 },
+    );
+    expect(setup.opened).toEqual([]);
+  }, 60_000);
 });

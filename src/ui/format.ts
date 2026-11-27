@@ -28,3 +28,13 @@ export function minutesLabel(minutes: number): string {
 export function explorerLink(base: string, path: string): string {
   return `${base.replace(/\/+$/, "")}${path}`;
 }
+
+/** How far away an expiry is, at about 2 seconds a block. */
+export function expiresIn(blocks: bigint): string {
+  if (blocks <= 0n) return "expired";
+  const minutes = Math.round(Number(blocks) / 30);
+  const blockText = `in ${formatCount(blocks.toString())} ${blocks === 1n ? "block" : "blocks"}`;
+  return minutes < 1
+    ? `${blockText}, under a minute`
+    : `${blockText}, about ${formatCount(String(minutes))} ${minutes === 1 ? "minute" : "minutes"}`;
+}

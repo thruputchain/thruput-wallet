@@ -53,7 +53,9 @@ import {
 import type { AccountsModule } from "./accounts";
 import type { NetworksModule } from "./networks";
 import {
-  clean,
+  MAX_SYMBOL,
+  shown,
+  visible,
   createLimits,
   definitionsOf,
   formatBytes,
@@ -274,9 +276,10 @@ export function createPreviews({
         const places = Number(decimals.value);
         if (typeof symbol.value !== "string" || !(places >= 0 && places <= 30))
           return null;
-        const text = clean(symbol.value.slice(0, 16)).trim();
-        // A token must not pass for the native token.
-        if (text === "" || text.toLowerCase().includes("native")) return null;
+        const text = shown(symbol.value, MAX_SYMBOL);
+        // A token must not pass for the native token, or show no unit.
+        if (!visible(text) || text.toLowerCase().includes("native"))
+          return null;
         return { symbol: text, decimals: places };
       },
       (token) => token !== null,
@@ -441,20 +444,21 @@ export function createPreviews({
    * The account's free native balance in base units, or null if unknown. The
    * time limit covers the whole lookup, including the network connection.
    */
-  async function freeBalance(address: string): Promise<string | null> {
+  /** A quick read for the review, or null when it fails or is slow. */
+  async function quickRead<T>(
+    read: (client: CoreThruputClient, signal: AbortSignal) => Promise<T>,
+  ): Promise<T | null> {
     const signal = AbortSignal.timeout(balanceTimeoutMs);
-    const read = async () => {
-      const client = await networks.client();
-      const { rawBalance } = await client.getBalance(
-        { address: addressFromBase58(address) },
-        { signal },
-      );
-      return rawBalance.toString();
-    };
     const timeout = new Promise<null>((resolve) =>
       signal.addEventListener("abort", () => resolve(null), { once: true }),
     );
-    return Promise.race([read().catch(() => null), timeout]);
+    return Promise.race([
+      networks
+        .client()
+        .then((client) => read(client, signal))
+        .catch(() => null),
+      timeout,
+    ]);
   }
 
   return {
@@ -462,7 +466,8 @@ export function createPreviews({
 
     /**
      * What the user reviews before they sign a transaction: its hash,
-     * compute limit, the account's free balance, expiry and preview.
+     * compute limit, the account's free balance, expiry and preview. The
+     * balance and the chain tip are null when the node is slow.
      * `hex` is the unsigned transaction as hex.
      */
     async summarize(
@@ -470,16 +475,29 @@ export function createPreviews({
       hex: string,
       account: string,
     ): Promise<TransactionSummary> {
-      const [balance, preview] = await Promise.all([
-        freeBalance(account),
+      const [balance, tip, preview] = await Promise.all([
+        quickRead(async (client, signal) =>
+          (
+            await client.getBalance(
+              { address: addressFromBase58(account) },
+              { signal },
+            )
+          ).rawBalance.toString(),
+        ),
+        quickRead(
+          async (client, signal) =>
+            (await client.getChainTip({}, { signal })).blockHeight,
+        ),
         describe(transaction),
       ]);
+      const expiry = transaction.uniquifier.block_expiry_height;
       return {
         // The transaction hash is the SHA-256 of its unsigned bytes.
         hash: toBase58(sha256(fromHex0x(hex))),
         computeLimit: transaction.invocation.gas_limit.toString(),
         freeBalance: balance,
-        expiryHeight: transaction.uniquifier.block_expiry_height.toString(),
+        expiryHeight: expiry.toString(),
+        blocksLeft: tip === null ? null : (expiry - tip).toString(),
         preview,
       };
     },

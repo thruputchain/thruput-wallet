@@ -88,6 +88,18 @@ describe("approvals", () => {
     await expect(decision).rejects.toMatchObject({ code: 4001 });
   });
 
+  it("rejects when the window closes before the wallet knows its ID", async () => {
+    const approvals = setup();
+    openWindow.mockImplementationOnce(async () => {
+      const windowId = nextWindow++;
+      await fakeBrowser.windows.onRemoved.trigger(windowId);
+      return windowId;
+    });
+    await expect(approvals.requestConnect(request())).rejects.toMatchObject({
+      code: 4001,
+    });
+  });
+
   it("rejects after the timeout", async () => {
     vi.useFakeTimers();
     const approvals = setup();
@@ -172,6 +184,7 @@ describe("approvals", () => {
       computeLimit: "1000",
       freeBalance: "5",
       expiryHeight: "9",
+      blocksLeft: "5",
       preview: {
         action: "unknown" as const,
         calls: [],

@@ -15,6 +15,7 @@ import { browser, type Browser } from "wxt/browser";
 import {
   CHANGE_MESSAGE,
   isBridgeId,
+  MAX_PENDING_REQUESTS,
   PORT_NAME,
   type ChangeMessage,
   type PortReply,
@@ -49,6 +50,39 @@ interface KnownDocument {
   origin: string;
   /** The last session sent to it, as JSON. */
   lastSession: string | null;
+}
+
+/**
+ * The furthest expiry that a site can ask for, in blocks after the tip:
+ * about an hour at 2 seconds a block. The site holds the signed bytes, and
+ * can send them until they expire.
+ */
+export const MAX_EXPIRY_BLOCKS = 1_800n;
+
+/**
+ * Refuse a transaction that the user cannot review in full: one with calls
+ * or grants that the preview does not show, or an expiry that the wallet
+ * cannot check or that is too far away.
+ */
+function assertReviewable(summary: TransactionSummary) {
+  const { preview, blocksLeft } = summary;
+  if (preview.omitted > 0 || preview.omittedGrants > 0)
+    throw new WalletProviderError(
+      -32602,
+      `The wallet shows at most ${MAX_DEFAULT_WALLET_CALLS} calls and their grants. Split the transaction.`,
+    );
+  if (blocksLeft === null)
+    throw new WalletProviderError(
+      -32603,
+      "The wallet could not read the network. Try again.",
+    );
+  if (BigInt(blocksLeft) <= 0n)
+    throw new WalletProviderError(-32602, "The transaction has expired");
+  if (BigInt(blocksLeft) > MAX_EXPIRY_BLOCKS)
+    throw new WalletProviderError(
+      -32602,
+      `The transaction must expire within ${MAX_EXPIRY_BLOCKS} blocks`,
+    );
 }
 
 /** Documents are kept in `storage.session`, at most this many. */
@@ -303,7 +337,11 @@ export function createProvider({
       const known = draft.find(
         (entry) => entry.documentId === document.documentId,
       );
-      const others = draft.filter((entry) => entry !== known);
+      // A tab's top frame shows one document at a time, so one site that
+      // reloads cannot push the other sites' documents out of the list.
+      const others = draft.filter(
+        (entry) => entry !== known && entry.tabId !== document.tabId,
+      );
       return [
         ...others,
         { ...document, lastSession: known?.lastSession ?? null },
@@ -425,6 +463,7 @@ export function createProvider({
     } finally {
       previewing.delete(origin);
     }
+    assertReviewable(summary);
     // The page, the session or the site's access can change at each wait.
     const checkpoint = () => {
       if (!isOpen()) throw new WalletProviderError(4900, "The page closed");
@@ -539,6 +578,8 @@ export function createProvider({
     }
     let documentId: string | undefined;
     let closed = false;
+    // The bridge limits this too; the background does not rely on it.
+    let pending = 0;
     // Listeners attach now, so that no early message is lost; work waits
     // for storage, then for this document's registration.
     let ready = loaded();
@@ -564,6 +605,14 @@ export function createProvider({
         return;
       }
       const { id } = message;
+      if (pending >= MAX_PENDING_REQUESTS) {
+        reply(port, {
+          id,
+          error: { code: -32002, message: "Too many pending wallet requests" },
+        });
+        return;
+      }
+      pending++;
       const document = documentId;
       void ready
         .then(() => {
@@ -579,7 +628,8 @@ export function createProvider({
         .then(
           (result) => reply(port, { id, result }),
           (error: unknown) => reply(port, { id, error: toErrorData(error) }),
-        );
+        )
+        .finally(() => pending--);
     });
 
     // A closed port ends the document's approvals. The document stays in the

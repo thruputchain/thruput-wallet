@@ -11,13 +11,12 @@ import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
 import { WalletError } from "@/shared/errors";
 import type { WalletNetwork, WalletToken } from "@/shared/messages";
 import type { NetworksModule } from "./networks";
-import { clean } from "./preview-format";
+import { MAX_SYMBOL, shown, visible } from "./preview-format";
 import type { Store } from "./store";
 
 /** At most this many tokens are tracked on each network. */
 export const MAX_TOKENS = 32;
-/** Token metadata shows at most this many characters. */
-const MAX_SYMBOL = 16;
+/** A token name shows at most this many characters. */
 const MAX_NAME = 48;
 /** Decimals that amounts can show. */
 const MAX_DECIMALS = 30;
@@ -30,22 +29,12 @@ interface TrackedToken extends WalletToken {
   networkHash: string;
 }
 
-/** Characters that draw as nothing, such as fillers and joiners. */
-const BLANK = /[\p{Default_Ignorable_Code_Point}\p{White_Space}\uFFFD]/gu;
-
-/** Whether text has a character that shows, after cleaning. */
-const visible = (text: string) => clean(text).replace(BLANK, "") !== "";
-
 /** A token name to show, or null if it would show nothing. */
 function shownName(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const text = shown(value, MAX_NAME);
   return visible(text) ? text : null;
 }
-
-/** Text from a contract: cleaned, trimmed and cut to whole characters. */
-const shown = (text: string, max: number) =>
-  Array.from(clean(text).trim()).slice(0, max).join("");
 
 export interface TokensOptions {
   store: Store;

@@ -1,5 +1,5 @@
 import { secretSeedToStrkey } from "@thruputchain/client";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { browser } from "wxt/browser";
 import { fakeBrowser } from "wxt/testing/fake-browser";
 import { createAccounts, MAX_ACCOUNTS } from "./accounts";
@@ -277,6 +277,19 @@ describe("export, password and reset", () => {
     });
     await accounts.unlock("new password");
     expect(accounts.list()).toHaveLength(2);
+  });
+
+  it("says that the password changed when the session key cannot follow", async () => {
+    const { accounts, session } = await created();
+    vi.spyOn(session, "replaceKey").mockRejectedValueOnce(new Error("quota"));
+    await expect(
+      accounts.changePassword(PASSWORD, "new password"),
+    ).rejects.toMatchObject({
+      code: "locked",
+      message: "Your password changed. Unlock with the new password.",
+    });
+    expect(session.isUnlocked()).toBe(false);
+    await accounts.unlock("new password");
   });
 
   it("rejects a password change with the wrong current password", async () => {

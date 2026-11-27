@@ -29,8 +29,8 @@ export function SignRequest({ approval }: { approval: SignApprovalView }) {
         account={{ name: account?.name, address: approval.account }}
       />
       <Notice>
-        Signing does not send the transaction. The site can send it once, within
-        10 minutes.
+        Signing does not send the transaction. The site gets the signed
+        transaction, and can send it once, until it expires.
       </Notice>
       {decide.error && (
         <Notice tone="error">{errorMessage(decide.error)}</Notice>
