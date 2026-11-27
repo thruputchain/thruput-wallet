@@ -1,3 +1,4 @@
+import fc from "fast-check";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { browser, type Browser } from "wxt/browser";
 import { fakeBrowser } from "wxt/testing/fake-browser";
@@ -191,5 +192,61 @@ describe("router", () => {
 
     expect(response).toMatchObject({ ok: false, error: { code: "internal" } });
     expect(JSON.stringify(response)).not.toContain("secret detail");
+  });
+});
+
+describe("router, on any message", () => {
+  const ops = Object.keys(operations);
+  const request = fc.oneof(
+    fc.anything(),
+    fc.record({
+      op: fc.oneof(
+        fc.constantFrom(...ops, "__proto__", "toString"),
+        fc.string(),
+      ),
+      input: fc.anything(),
+    }),
+  );
+
+  it("never runs a handler for another sender", async () => {
+    const sender = fc.record(
+      {
+        id: fc.oneof(fc.constant(browser.runtime.id), fc.string()),
+        url: fc.oneof(
+          fc.webUrl(),
+          fc.string(),
+          fc.constant(`chrome-extension://other/popup.html`),
+        ),
+      },
+      { requiredKeys: [] },
+    );
+    await fc.assert(
+      fc.asyncProperty(request, sender, async (message, from) => {
+        const { route, handlers } = setup();
+        const response = await route(message as UiRequest, from);
+        expect(response).toMatchObject({
+          ok: false,
+          error: { code: "forbidden" },
+        });
+        for (const handler of Object.values(handlers))
+          expect(handler).not.toHaveBeenCalled();
+      }),
+      { numRuns: 500 },
+    );
+  });
+
+  it("answers any message from a wallet page, and runs only checked input", async () => {
+    await fc.assert(
+      fc.asyncProperty(request, async (message) => {
+        const { route, handlers } = setup();
+        const response = await route(message as UiRequest, walletPage());
+        const called = Object.entries(handlers).filter(
+          ([, handler]) => vi.mocked(handler).mock.calls.length > 0,
+        );
+        if (response.ok) expect(called).toHaveLength(1);
+        else expect(called).toHaveLength(0);
+      }),
+      { numRuns: 1_000 },
+    );
   });
 });

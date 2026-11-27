@@ -83,6 +83,7 @@ describe("tokens", () => {
   it.each([
     ["no symbol", [{ kind: "abort" }, ok("x"), ok(6n)]],
     ["an empty symbol", [ok(" ​ "), ok("x"), ok(6n)]],
+    ["a symbol that draws as blank", [ok("\u2800\u3164"), ok("x"), ok(6n)]],
     ["too many decimals", [ok("X"), ok("x"), ok(31n)]],
   ])("refuses a contract with %s", async (_, results) => {
     actions.readViews.mockResolvedValue({ stateBlockHeight: 1n, results });

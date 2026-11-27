@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   displayAddress,
+  expiresIn,
   explorerLink,
   formatCount,
   minutesLabel,
@@ -19,6 +20,13 @@ describe("format", () => {
     expect(formatCount("18446744073709551615")).toBe(
       "18,446,744,073,709,551,615",
     );
+  });
+
+  it("says how far away an expiry is", () => {
+    expect(expiresIn(0n)).toBe("expired");
+    expect(expiresIn(1n)).toBe("in 1 block, under a minute");
+    expect(expiresIn(100n)).toBe("in 100 blocks, about 3 minutes");
+    expect(expiresIn(1_800n)).toBe("in 1,800 blocks, about 60 minutes");
   });
 
   it("joins explorer links without a double slash", () => {

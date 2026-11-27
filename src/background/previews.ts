@@ -29,6 +29,7 @@ import {
 import {
   DefaultWallet,
   ERC20Metadata,
+  DefaultWalletSpec,
   ERC20Spec,
 } from "@thruputchain/client/contracts";
 import { MAX_DEFAULT_WALLET_CALLS } from "@thruputchain/client/provider";
@@ -53,7 +54,9 @@ import {
 import type { AccountsModule } from "./accounts";
 import type { NetworksModule } from "./networks";
 import {
-  clean,
+  MAX_SYMBOL,
+  shown,
+  visible,
   createLimits,
   definitionsOf,
   formatBytes,
@@ -144,6 +147,11 @@ function known(
 }
 
 const NATIVE_TOKEN_CONTRACT = known("builtin", ERC20Spec);
+/**
+ * The wallet's own accounts are DefaultWallets, so their root calls decode
+ * without a read: a slow node cannot hide what a transaction asks for.
+ */
+const OWN_WALLET_CONTRACT = known("builtin", DefaultWalletSpec, true);
 
 /** The preview of a transaction that the wallet cannot read at all. */
 const UNREADABLE: TransactionPreview = {
@@ -274,9 +282,10 @@ export function createPreviews({
         const places = Number(decimals.value);
         if (typeof symbol.value !== "string" || !(places >= 0 && places <= 30))
           return null;
-        const text = clean(symbol.value.slice(0, 16)).trim();
-        // A token must not pass for the native token.
-        if (text === "" || text.toLowerCase().includes("native")) return null;
+        const text = shown(symbol.value, MAX_SYMBOL);
+        // A token must not pass for the native token, or show no unit.
+        if (!visible(text) || text.toLowerCase().includes("native"))
+          return null;
         return { symbol: text, decimals: places };
       },
       (token) => token !== null,
@@ -376,7 +385,11 @@ export function createPreviews({
     };
 
     const root = transaction.invocation;
-    const rootContract = await read(root.invoked_address, "root");
+    const rootContract = accounts
+      .list()
+      .some((account) => account.address === toBase58(root.invoked_address))
+      ? OWN_WALLET_CONTRACT
+      : await read(root.invoked_address, "root");
     const unwrapped = rootContract.wallet ? walletRequests(root) : null;
     const calls = unwrapped?.calls ?? [{ invocation: root, tokens: [] }];
     const shown = calls.slice(0, MAX_DEFAULT_WALLET_CALLS);
@@ -438,23 +451,23 @@ export function createPreviews({
     });
 
   /**
-   * The account's free native balance in base units, or null if unknown. The
-   * time limit covers the whole lookup, including the network connection.
+   * A quick read for the review, or null when it fails or is slow. The time
+   * limit covers the whole read, including the network connection.
    */
-  async function freeBalance(address: string): Promise<string | null> {
+  async function quickRead<T>(
+    read: (client: CoreThruputClient, signal: AbortSignal) => Promise<T>,
+  ): Promise<T | null> {
     const signal = AbortSignal.timeout(balanceTimeoutMs);
-    const read = async () => {
-      const client = await networks.client();
-      const { rawBalance } = await client.getBalance(
-        { address: addressFromBase58(address) },
-        { signal },
-      );
-      return rawBalance.toString();
-    };
     const timeout = new Promise<null>((resolve) =>
       signal.addEventListener("abort", () => resolve(null), { once: true }),
     );
-    return Promise.race([read().catch(() => null), timeout]);
+    return Promise.race([
+      networks
+        .client()
+        .then((client) => read(client, signal))
+        .catch(() => null),
+      timeout,
+    ]);
   }
 
   return {
@@ -462,7 +475,8 @@ export function createPreviews({
 
     /**
      * What the user reviews before they sign a transaction: its hash,
-     * compute limit, the account's free balance, expiry and preview.
+     * compute limit, the account's free balance, expiry and preview. The
+     * balance and the chain tip are null when the node is slow.
      * `hex` is the unsigned transaction as hex.
      */
     async summarize(
@@ -470,16 +484,29 @@ export function createPreviews({
       hex: string,
       account: string,
     ): Promise<TransactionSummary> {
-      const [balance, preview] = await Promise.all([
-        freeBalance(account),
+      const [balance, tip, preview] = await Promise.all([
+        quickRead(async (client, signal) =>
+          (
+            await client.getBalance(
+              { address: addressFromBase58(account) },
+              { signal },
+            )
+          ).rawBalance.toString(),
+        ),
+        quickRead(
+          async (client, signal) =>
+            (await client.getChainTip({}, { signal })).blockHeight,
+        ),
         describe(transaction),
       ]);
+      const expiry = transaction.uniquifier.block_expiry_height;
       return {
         // The transaction hash is the SHA-256 of its unsigned bytes.
         hash: toBase58(sha256(fromHex0x(hex))),
         computeLimit: transaction.invocation.gas_limit.toString(),
         freeBalance: balance,
-        expiryHeight: transaction.uniquifier.block_expiry_height.toString(),
+        expiryHeight: expiry.toString(),
+        blocksLeft: tip === null ? null : (expiry - tip).toString(),
         preview,
       };
     },

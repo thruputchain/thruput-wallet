@@ -31,6 +31,22 @@ export function clean(text: string): string {
 }
 
 /**
+ * Characters that draw as nothing, such as fillers, joiners and the blank
+ * Braille pattern.
+ */
+const BLANK = /[\p{Default_Ignorable_Code_Point}\p{White_Space}\u2800\uFFFD]/gu;
+
+/** Whether text has a character that shows, after cleaning. */
+export const visible = (text: string) => clean(text).replace(BLANK, "") !== "";
+
+/** The longest token symbol that the wallet shows, in characters. */
+export const MAX_SYMBOL = 16;
+
+/** Text from a contract: cleaned, trimmed and cut to whole characters. */
+export const shown = (text: string, max: number) =>
+  Array.from(clean(text).trim()).slice(0, max).join("");
+
+/**
  * Limits on the text of one preview, so that a large transaction cannot
  * freeze the approval window. Each value has its own limit, and stops as soon
  * as it reaches it, before it builds more text.

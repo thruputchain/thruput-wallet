@@ -112,11 +112,23 @@ export function createApprovals({
       if (matches(approval.view)) reject(id, message);
   }
 
+  // Windows that closed before the wallet learned their ID. A user can close
+  // a window that fast; its approval must not wait for the timeout.
+  const closedEarly: number[] = [];
+  const CLOSE_MESSAGE = "The user closed the approval window";
+
   if (browser.windows?.onRemoved)
     browser.windows.onRemoved.addListener((windowId) => {
+      let found = false;
       for (const [id, approval] of [...pending])
-        if (approval.windowId === windowId)
-          reject(id, "The user closed the approval window", true);
+        if (approval.windowId === windowId) {
+          found = true;
+          reject(id, CLOSE_MESSAGE, true);
+        }
+      if (!found) {
+        closedEarly.push(windowId);
+        if (closedEarly.length > 8) closedEarly.shift();
+      }
     });
 
   /**
@@ -167,6 +179,8 @@ export function createApprovals({
       if (windowId !== undefined) closeWindow(windowId).catch(() => {});
     } else if (windowId === undefined) {
       reject(id, "Could not open the approval window");
+    } else if (closedEarly.includes(windowId)) {
+      reject(id, CLOSE_MESSAGE, true);
     } else approval.windowId = windowId;
     return decision;
   }

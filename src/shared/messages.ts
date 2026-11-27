@@ -297,6 +297,11 @@ export interface TransactionSummary {
   freeBalance: string | null;
   /** The last block that can include the transaction, a decimal string. */
   expiryHeight: string;
+  /**
+   * Blocks from the chain tip to the expiry when the wallet read it, a
+   * decimal string, or null if unknown.
+   */
+  blocksLeft: string | null;
   preview: TransactionPreview;
 }
 

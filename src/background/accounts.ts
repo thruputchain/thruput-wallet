@@ -376,11 +376,14 @@ export function createAccounts({
         await vault.set(envelope);
         try {
           await session.replaceKey(key.raw);
-        } catch (error) {
-          // The session still has the old key. Lock, so that the user unlocks
-          // with the new password.
-          await session.lock();
-          throw error;
+        } catch {
+          // The new password is saved, but the session still has the old
+          // key. Lock, and say that the change took effect.
+          await session.lock().catch(() => undefined);
+          throw new WalletError(
+            "locked",
+            "Your password changed. Unlock with the new password.",
+          );
         }
       }),
 
