@@ -11,29 +11,37 @@ import {
 
 /** The most characters that one value shows. */
 export const VALUE_CHARS = 512;
-/** The most characters that one preview shows, over all its values. */
-export const PREVIEW_CHARS = 32_768;
+/** The most characters that one name shows, such as a method or argument. */
+export const NAME_CHARS = 64;
 /** Values nest at most this deep. */
 const MAX_DEPTH = 16;
 const ELLIPSIS = "…";
-
 const STOP = Symbol("stop");
 
 /**
- * A limit on the text that one preview makes, so that a large transaction
- * cannot freeze the approval window. Each value stops as soon as it reaches
- * its limit, before it builds more text.
+ * Control, format and line-separator characters, such as newlines, bidi
+ * overrides and zero-width spaces. Chain text could use them to change how
+ * other text reads, so they show as U+FFFD.
  */
-export function createBudget(total = PREVIEW_CHARS) {
-  let remaining = total;
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+/** Text from the chain, safe to show: hidden characters replaced. */
+export function clean(text: string): string {
+  return text.replace(HIDDEN, "�");
+}
+
+/**
+ * Limits on the text of one preview, so that a large transaction cannot
+ * freeze the approval window. Each value has its own limit, and stops as soon
+ * as it reaches it, before it builds more text.
+ */
+export function createLimits() {
   let truncated = false;
 
-  function render(write: (emit: (part: string) => void) => void): string {
-    const limit = Math.min(VALUE_CHARS, remaining);
-    if (limit <= 0) {
-      truncated = true;
-      return ELLIPSIS;
-    }
+  function render(
+    write: (emit: (part: string) => void) => void,
+    limit = VALUE_CHARS,
+  ): string {
     let text = "";
     try {
       write((part) => {
@@ -48,21 +56,26 @@ export function createBudget(total = PREVIEW_CHARS) {
       text += ELLIPSIS;
       truncated = true;
     }
-    remaining -= text.length;
     return text;
   }
 
   return {
     render,
-    text: (value: string) => render((emit) => emit(value)),
-    /** Whether any value was cut. */
+    /** A name from the chain, cleaned and cut to {@link NAME_CHARS}. */
+    name: (value: string) =>
+      render((emit) => emit(clean(value.slice(0, NAME_CHARS + 1))), NAME_CHARS),
+    /** Record that the preview leaves something out. */
+    cut() {
+      truncated = true;
+    },
+    /** Whether the preview leaves something out. */
     get truncated() {
       return truncated;
     },
   };
 }
 
-export type Budget = ReturnType<typeof createBudget>;
+export type Limits = ReturnType<typeof createLimits>;
 
 /** Named type definitions of a spec, by their spec ID. */
 export function definitionsOf(spec: ContractSpec) {
@@ -85,8 +98,14 @@ function definitionName(definition: ContractTypeDef) {
   }
 }
 
+/** A field or case name as text: plain if it is an identifier, else quoted. */
+function fieldName(name: string): string {
+  const short = clean(name.slice(0, NAME_CHARS));
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(short) ? short : JSON.stringify(short);
+}
+
 export interface FormatContext {
-  budget: Budget;
+  limits: Limits;
   definitions: ReadonlyMap<string, ContractTypeDef>;
   /** A known name for an address, such as an account name. */
   label: (address: ContractAddress) => string | undefined;
@@ -96,14 +115,9 @@ export interface FormatContext {
 export function formatValue(
   value: unknown,
   type: ContractType | undefined,
-  { budget, definitions, label }: FormatContext,
+  { limits, definitions, label }: FormatContext,
 ): string {
-  return budget.render((emit) => {
-    const hex = (bytes: Uint8Array) => {
-      emit("0x");
-      for (const byte of bytes) emit(byte.toString(16).padStart(2, "0"));
-    };
-
+  return limits.render((emit) => {
     const visit = (
       item: unknown,
       ty: ContractType | undefined,
@@ -111,6 +125,7 @@ export function formatValue(
     ) => {
       if (depth >= MAX_DEPTH) {
         emit(ELLIPSIS);
+        limits.cut();
         return;
       }
       const next = (child: unknown, childType?: ContractType) =>
@@ -127,11 +142,11 @@ export function formatValue(
           emit(addressToStrkey(address));
           const name = label(address);
           if (name) emit(` (${name})`);
-        } else hex(item);
+        } else emitHex(item, emit);
         return;
       }
       if (typeof item === "string") {
-        emit(JSON.stringify(item.slice(0, VALUE_CHARS)));
+        emit(JSON.stringify(clean(item.slice(0, VALUE_CHARS))));
         return;
       }
       if (
@@ -166,7 +181,7 @@ export function formatValue(
           const entry = definition.union_def.cases.find(
             (candidate) => candidate.name === union.case,
           );
-          emit(String(union.case));
+          emit(fieldName(String(union.case)));
           const payload = entry?.case_type;
           if (payload?.v === ContractUnionCaseKind.UnionCaseTuple) {
             emit("(");
@@ -202,7 +217,7 @@ export function formatValue(
         emit("{ ");
         list.forEach(({ name, ty: fieldType }, index) => {
           if (index > 0) emit(", ");
-          emit(`${name}: `);
+          emit(`${fieldName(name)}: `);
           next(record?.[name], fieldType);
         });
         emit(" }");
@@ -229,10 +244,12 @@ function elementType(
   }
 }
 
+function emitHex(bytes: Uint8Array, emit: (part: string) => void) {
+  emit("0x");
+  for (const byte of bytes) emit(byte.toString(16).padStart(2, "0"));
+}
+
 /** Bytes as hex, cut to the value limit. */
-export function formatBytes(bytes: Uint8Array, budget: Budget): string {
-  return budget.render((emit) => {
-    emit("0x");
-    for (const byte of bytes) emit(byte.toString(16).padStart(2, "0"));
-  });
+export function formatBytes(bytes: Uint8Array, limits: Limits): string {
+  return limits.render((emit) => emitHex(bytes, emit));
 }

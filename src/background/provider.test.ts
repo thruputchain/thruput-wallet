@@ -43,7 +43,7 @@ import { createConnections } from "./connections";
 import { deriveSeed } from "./keys";
 import { createNetworks } from "./networks";
 import { createPreviews } from "./previews";
-import { createProvider, trustedOrigin } from "./provider";
+import { createProvider, submissionError, trustedOrigin } from "./provider";
 import { createSession } from "./session";
 import { createSettings } from "./settings";
 import { createSignedApprovals } from "./signatures";
@@ -214,6 +214,43 @@ describe("trustedOrigin", () => {
     [undefined, null],
   ])("reads %j as %s", (sender, origin) => {
     expect(trustedOrigin(sender as Browser.runtime.MessageSender)).toBe(origin);
+  });
+});
+
+describe("submissionError", () => {
+  const facts = (outcome: "notSubmitted" | "unknown", reason: string) => ({
+    transaction: {
+      hash: new Uint8Array(32),
+      outcome,
+      reason,
+    } as never,
+  });
+
+  it.each([
+    [
+      new ThruputError(
+        "transactionNotSubmitted",
+        "x",
+        facts("notSubmitted", "requestInvalid"),
+      ),
+      "The wallet did not send the transaction",
+    ],
+    [
+      new ThruputError("nativeRpcError", "rejected", {
+        context: { kind: "transactionRejected" } as never,
+        ...facts("unknown", "nodeRejected"),
+      }),
+      "The network refused the transaction: rejected",
+    ],
+    [
+      new ThruputError("httpRequestFailed", "x", {
+        context: { endpoint: "e", method: "m" },
+        ...facts("unknown", "disconnected"),
+      }),
+      "The wallet could not confirm the submission. Check the transaction hash before you try again.",
+    ],
+  ])("explains %s", (error, message) => {
+    expect(submissionError(error)).toMatchObject({ code: -32603, message });
   });
 });
 

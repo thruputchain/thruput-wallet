@@ -4,6 +4,7 @@ import {
   addressToStrkey,
   blockHeight,
   buildNamedCodecs,
+  createContractCallDecoder,
   createDefaultWalletBatchInvocation,
   createInvocation,
   createPubkeyAccount,
@@ -22,6 +23,7 @@ import {
   type Invocation,
 } from "@thruputchain/client";
 import type { EffectiveContractSpecResult } from "@thruputchain/client/actions";
+import type { ContractSpec } from "@thruputchain/client/contract";
 import {
   DefaultWallet,
   DefaultWalletSpec,
@@ -411,5 +413,201 @@ describe("previews", () => {
     expect(preview.calls[0]!.arguments[0]!.value.length).toBeLessThanOrEqual(
       513,
     );
+  });
+
+  it("finds a method's arguments in any interface entry of the spec", async () => {
+    // A spec can split one interface into two entries with the same name.
+    const [erc20, ...rest] = ERC20Spec.interfaces;
+    const split = {
+      ...ERC20Spec,
+      interfaces: [
+        {
+          ...erc20!,
+          methods: erc20!.methods.filter((m) => m.name !== "transfer"),
+        },
+        {
+          ...erc20!,
+          methods: erc20!.methods.filter((m) => m.name === "transfer"),
+        },
+        ...rest,
+      ],
+    };
+    deployed.set(toBase58(TOKEN), {
+      kind: "spec",
+      schemaVersion: 1,
+      spec: split,
+    });
+    const preview = await setup().describe(
+      transaction([
+        ERC20.v0_1.transfer.invocation(TOKEN, G, { receiver: ME, amount: 5n }),
+      ]),
+    );
+    expect(
+      preview.calls[0]!.arguments.map((argument) => argument.name),
+    ).toEqual(["receiver", "amount"]);
+  });
+
+  it("says so when a call has more arguments than it shows", async () => {
+    const voting = votingSpec.interfaces[0]!;
+    const openPoll = voting.methods.find(
+      (method) => method.name === "open_poll",
+    )!;
+    const wide = {
+      ...votingSpec,
+      interfaces: [
+        {
+          ...voting,
+          methods: [
+            {
+              ...openPoll,
+              name: "wide",
+              args: Array.from({ length: 40 }, (_, i) => ({
+                ...openPoll.args[0]!,
+                name: `a${i}`,
+              })),
+            },
+          ],
+        },
+      ],
+    } as unknown as ContractSpec;
+    deployed.set(toBase58(VOTING_ADDRESS), {
+      kind: "spec",
+      schemaVersion: 1,
+      spec: wide,
+    });
+    const call = createInvocation({
+      invoked_address: VOTING_ADDRESS,
+      entrypoint: deriveEntrypointID(voting.name, voting.vers, "wide"),
+      gas_limit: G,
+      calldata: encodeCalldata(
+        wide,
+        voting.name,
+        "wide",
+        Array.from({ length: 40 }, () => 1n),
+        buildNamedCodecs(wide.type_defs),
+      ),
+    });
+    const preview = await setup().describe(transaction([call]));
+    expect(preview.calls[0]!.arguments).toHaveLength(32);
+    expect(preview.truncated).toBe(true);
+  });
+
+  it("shows at most 16 calls, and counts the rest", async () => {
+    const one = createDefaultWalletBatchInvocation(ME, {
+      invocations: [votingCall("open_poll", [1n])],
+      gasLimit: G,
+    });
+    const { mints, calls } = createContractCallDecoder(DefaultWalletSpec)(one)!
+      .args as { mints: unknown; calls: unknown[] };
+    // A dapp can encode more calls than the wallet builder allows.
+    const root = DefaultWallet.v0_1.execute.invocation(ME, G, {
+      mints,
+      calls: Array(20).fill(calls[0]),
+    } as never);
+    const preview = await setup().describe(
+      createTransaction({
+        invocation: root,
+        uniquifier: { block_expiry_height: blockHeight(100n), nonce: 1n },
+        contracts_to_deploy: [],
+        auth_claim: account.authClaim,
+      }),
+    );
+    expect(preview.calls).toHaveLength(16);
+    expect(preview.omitted).toBe(4);
+  });
+
+  it("replaces characters that could change how text reads", async () => {
+    actions.readViews.mockResolvedValue({
+      stateBlockHeight: 1n,
+      results: [
+        { kind: "return", value: "US\u202EDC" },
+        { kind: "return", value: 6n },
+      ],
+    });
+    const definition = {
+      title: "line\nbreak\u200B",
+      description: "",
+      questions: [{ title: "Q", options: ["A", "B"] }],
+    };
+    const preview = await setup().describe(
+      transaction([
+        votingCall("create_poll", [definition]),
+        ERC20.v0_1.transfer.invocation(TOKEN, G, {
+          receiver: ME,
+          amount: 1_000_000n,
+        }),
+      ]),
+    );
+    const text = JSON.stringify(preview);
+    expect(text).not.toMatch(/\u202e|\u200b|\\n/i);
+    expect(preview.calls[0]!.arguments[0]!.value).toContain(
+      '"line\uFFFDbreak\uFFFD"',
+    );
+    expect(preview.calls[1]!.arguments[1]!.value).toBe("1 US\uFFFDDC");
+  });
+
+  it("does not let a token pass for the native token", async () => {
+    actions.readViews.mockResolvedValue({
+      stateBlockHeight: 1n,
+      results: [
+        { kind: "return", value: "Native Tokens" },
+        { kind: "return", value: 7n },
+      ],
+    });
+    const preview = await setup().describe(
+      transaction([
+        ERC20.v0_1.transfer.invocation(TOKEN, G, {
+          receiver: ME,
+          amount: 25_000_000n,
+        }),
+      ]),
+    );
+    expect(preview.calls[0]!.arguments[1]!.value).toBe("25000000");
+  });
+
+  it("shows a raw amount when the token read is slow", async () => {
+    actions.readViews.mockImplementation(() => new Promise(() => {}));
+    const preview = await setup({ timeoutMs: 50 }).describe(
+      transaction([
+        ERC20.v0_1.transfer.invocation(TOKEN, G, { receiver: ME, amount: 5n }),
+      ]),
+    );
+    expect(preview.calls[0]).toMatchObject({
+      method: "ERC20.transfer",
+      arguments: [expect.anything(), { name: "amount", value: "5" }],
+    });
+  });
+
+  it("keeps specs apart per network", async () => {
+    let hash = "first";
+    const previews = createPreviews({
+      networks: {
+        selected: () => ({ networkHash: hash }),
+        client: async () => ({}) as CoreThruputClient,
+      } as unknown as NetworksModule,
+      accounts: { list: () => [] } as unknown as AccountsModule,
+    });
+    await previews.describe(transaction([votingCall("open_poll", [1n])]));
+    hash = "second";
+    await previews.describe(transaction([votingCall("open_poll", [1n])]));
+    expect(actions.getEffectiveContractSpec).toHaveBeenCalledTimes(4);
+  });
+
+  it("returns an unreadable preview instead of failing", async () => {
+    const previews = createPreviews({
+      networks: {
+        selected: () => ({ networkHash: "hash" }),
+        client: async () => ({}) as CoreThruputClient,
+      } as unknown as NetworksModule,
+      accounts: {
+        list: () => {
+          throw new Error("boom");
+        },
+      } as unknown as AccountsModule,
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(
+      previews.describe(transaction([votingCall("open_poll", [1n])])),
+    ).resolves.toMatchObject({ action: "unknown", calls: [] });
   });
 });

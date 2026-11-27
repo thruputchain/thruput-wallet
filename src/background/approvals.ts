@@ -124,8 +124,9 @@ export function createApprovals({
    * account IDs; rejects with provider error 4001 when the request ends
    * otherwise.
    */
-  async function open(details: Details, documentId: string): Promise<string[]> {
-    if (coolingDown(details.origin))
+  /** Throw unless a site may open a new approval now. */
+  function assertCanRequest(origin: string) {
+    if (coolingDown(origin))
       throw new WalletProviderError(
         4001,
         "The user turned down this site's recent requests. Try again later.",
@@ -133,11 +134,15 @@ export function createApprovals({
     if (pending.size >= MAX_APPROVALS)
       throw new WalletProviderError(-32002, "Too many wallet requests wait");
     for (const approval of pending.values())
-      if (approval.view.origin === details.origin)
+      if (approval.view.origin === origin)
         throw new WalletProviderError(
           -32002,
           "This site already has a request waiting in the wallet",
         );
+  }
+
+  async function open(details: Details, documentId: string): Promise<string[]> {
+    assertCanRequest(details.origin);
 
     const id = crypto.randomUUID();
     const decision = new Promise<string[]>((onApprove, onEnd) => {
@@ -167,6 +172,13 @@ export function createApprovals({
   }
 
   return {
+    /**
+     * Throw unless a site may open a new approval now. Call it before
+     * expensive work for a request, so that a site cannot make the wallet do
+     * that work for requests that would be refused.
+     */
+    assertCanRequest,
+
     /** Ask the user which accounts a site may see. Resolves with their IDs. */
     requestConnect: ({
       documentId,

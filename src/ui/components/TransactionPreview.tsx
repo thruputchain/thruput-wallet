@@ -55,8 +55,8 @@ export function TransactionPreview({ preview }: { preview: Preview }) {
       {attachedCode.length > 0 && (
         <p className="text-sm/5 text-muted-foreground">
           Attaches contract code:{" "}
-          {attachedCode.map((hash) => (
-            <span key={hash} className="font-mono text-foreground">
+          {attachedCode.map((hash, index) => (
+            <span key={index} className="font-mono text-foreground">
               {shorten(hash)}{" "}
             </span>
           ))}
@@ -64,7 +64,7 @@ export function TransactionPreview({ preview }: { preview: Preview }) {
       )}
       {preview.truncated && (
         <p className="text-sm/5 text-muted-foreground">
-          Some long values are cut short.
+          Some values are cut short or not shown.
         </p>
       )}
       <p className="text-xs/4 text-muted-foreground">
@@ -101,8 +101,8 @@ function Call({ call }: { call: CallPreview }) {
       </div>
       {call.arguments.length > 0 && (
         <dl className="grid gap-1">
-          {call.arguments.map((argument) => (
-            <div key={argument.name} className="grid gap-0.5">
+          {call.arguments.map((argument, index) => (
+            <div key={index} className="grid gap-0.5">
               <dt className="text-xs/4 text-muted-foreground">
                 {argument.name}
               </dt>

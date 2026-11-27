@@ -421,6 +421,8 @@ export function createProvider({
     // The parser enforces the size limit that leaves room for the signature.
     const transaction = parseTransactionHex(params.transaction);
     assertWalletTransaction(transaction, toWire(account));
+    // Before the preview, which reads the chain.
+    approvals.assertCanRequest(origin);
     const summary = await summarize(transaction, params.transaction, account);
     // The page, the session or the site's access can change at each wait.
     const checkpoint = () => {
@@ -692,7 +694,7 @@ function toProviderError(error: unknown): WalletProviderError {
  * the transaction was not accepted; any other failure after the send started
  * may still have reached the network.
  */
-function submissionError(error: unknown): WalletProviderError {
+export function submissionError(error: unknown): WalletProviderError {
   if (error instanceof WalletProviderError || error instanceof WalletError)
     return toProviderError(error);
   if (isThruputError(error) && error.transaction?.reason === "nodeRejected")

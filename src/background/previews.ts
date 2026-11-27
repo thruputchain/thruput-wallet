@@ -1,5 +1,6 @@
 import {
   addressToStrkey,
+  deriveEntrypointID,
   formatUnits,
   hashContract,
   toBase58,
@@ -16,6 +17,7 @@ import {
 } from "@thruputchain/client/actions";
 import {
   createContractCallDecoder,
+  type ContractField,
   type ContractSpec,
   type ContractTypeDef,
 } from "@thruputchain/client/contract";
@@ -30,11 +32,11 @@ import type { CallPreview, TransactionPreview } from "@/shared/messages";
 import type { AccountsModule } from "./accounts";
 import type { NetworksModule } from "./networks";
 import {
-  createBudget,
+  clean,
+  createLimits,
   definitionsOf,
   formatBytes,
   formatValue,
-  type Budget,
 } from "./preview-format";
 
 /** The whole preview, with every network read, must finish in this time. */
@@ -49,16 +51,36 @@ const MAX_CACHED = 128;
 const NATIVE_DECIMALS = 7;
 const NATIVE_SYMBOL = "native tokens";
 const NATIVE_TOKEN = toBase58(NATIVE_TOKEN_ADDRESS);
-/** ERC20 arguments that hold a token amount. */
-const AMOUNT_ARGUMENTS = new Set(["amount", "difference"]);
+
+/** A method's key: its entrypoint selector. */
+const selectorKey = (entrypoint: Iterable<number>) => [...entrypoint].join(",");
+
+/**
+ * The ERC20 methods that move tokens, by selector, with the arguments that
+ * hold a token amount. Matching the selector, not the name, means only the
+ * standard interface gets token formatting.
+ */
+const AMOUNT_ARGUMENTS = new Map<string, Set<string>>();
+for (const entry of ERC20Spec.interfaces.filter((i) => i.name === "ERC20"))
+  for (const method of entry.methods) {
+    const amounts = method.args
+      .map((arg) => arg.name)
+      .filter((name) => name === "amount" || name === "difference");
+    if (amounts.length > 0)
+      AMOUNT_ARGUMENTS.set(
+        selectorKey(deriveEntrypointID(entry.name, entry.vers, method.name)),
+        new Set(amounts),
+      );
+  }
 
 /** What the wallet knows about a contract's interface. */
 interface Contract {
   source: CallPreview["source"];
-  spec: ContractSpec | null;
   /** Whether the contract is a DefaultWallet. */
   wallet: boolean;
   decode: ReturnType<typeof createContractCallDecoder> | null;
+  /** Each method's parameters, by selector, over every interface. */
+  parameters: ReadonlyMap<string, readonly ContractField[]>;
   definitions: ReadonlyMap<string, ContractTypeDef>;
 }
 
@@ -69,9 +91,9 @@ interface Token {
 
 const UNKNOWN: Contract = {
   source: "none",
-  spec: null,
   wallet: false,
   decode: null,
+  parameters: new Map(),
   definitions: new Map(),
 };
 
@@ -82,14 +104,31 @@ function known(
 ): Contract {
   return {
     source,
-    spec,
     wallet,
     decode: createContractCallDecoder(spec),
+    parameters: new Map(
+      spec.interfaces.flatMap((entry) =>
+        entry.methods.map((method) => [
+          selectorKey(deriveEntrypointID(entry.name, entry.vers, method.name)),
+          method.args,
+        ]),
+      ),
+    ),
     definitions: definitionsOf(spec),
   };
 }
 
 const NATIVE_TOKEN_CONTRACT = known("builtin", ERC20Spec);
+
+/** The preview of a transaction that the wallet cannot read at all. */
+const UNREADABLE: TransactionPreview = {
+  action: "unknown",
+  calls: [],
+  omitted: 0,
+  deployment: null,
+  attachedCode: [],
+  truncated: false,
+};
 
 export interface PreviewsOptions {
   networks: NetworksModule;
@@ -114,25 +153,29 @@ export function createPreviews({
   const contracts = new Map<string, Promise<Contract>>();
   const tokens = new Map<string, Promise<Token | null>>();
 
-  /** Remember a read, but forget it if it fails, and keep the cache small. */
+  /**
+   * Remember a read, but forget it if it fails or `keep` refuses it, and keep
+   * the cache small. Each read has its own deadline, because several previews
+   * can share it.
+   */
   function cached<T>(
     cache: Map<string, Promise<T>>,
     key: string,
-    read: () => Promise<T>,
+    read: (signal: AbortSignal) => Promise<T>,
     keep: (value: T) => boolean,
   ): Promise<T> {
     const existing = cache.get(key);
     if (existing) return existing;
-    const pending = read();
+    const pending = read(AbortSignal.timeout(timeoutMs));
     cache.set(key, pending);
     if (cache.size > MAX_CACHED)
       cache.delete(cache.keys().next().value as string);
-    pending.then(
-      (value) => {
-        if (!keep(value)) cache.delete(key);
-      },
-      () => cache.delete(key),
-    );
+    const forget = () => {
+      if (cache.get(key) === pending) cache.delete(key);
+    };
+    pending.then((value) => {
+      if (!keep(value)) forget();
+    }, forget);
     return pending;
   }
 
@@ -141,7 +184,6 @@ export function createPreviews({
     networkHash: string,
     address: ContractAddress,
     context: "root" | "nested",
-    signal: AbortSignal,
   ): Promise<Contract> {
     if (toBase58(address) === NATIVE_TOKEN)
       return Promise.resolve(NATIVE_TOKEN_CONTRACT);
@@ -149,7 +191,7 @@ export function createPreviews({
     return cached(
       contracts,
       `${networkHash}:${context}:${toBase58(address)}`,
-      async () => {
+      async (signal) => {
         const result = await getEffectiveContractSpec(
           client,
           { address, context },
@@ -176,7 +218,6 @@ export function createPreviews({
     client: CoreThruputClient,
     networkHash: string,
     address: ContractAddress,
-    signal: AbortSignal,
   ): Promise<Token | null> {
     if (toBase58(address) === NATIVE_TOKEN)
       return Promise.resolve({
@@ -186,7 +227,7 @@ export function createPreviews({
     return cached(
       tokens,
       `${networkHash}:${toBase58(address)}`,
-      async () => {
+      async (signal) => {
         const {
           results: [symbol, decimals],
         } = await readViews(
@@ -203,7 +244,10 @@ export function createPreviews({
         const places = Number(decimals.value);
         if (typeof symbol.value !== "string" || !(places >= 0 && places <= 30))
           return null;
-        return { symbol: symbol.value.slice(0, 16), decimals: places };
+        const text = clean(symbol.value.slice(0, 16)).trim();
+        // A token must not pass for the native token.
+        if (text === "" || text.toLowerCase().includes("native")) return null;
+        return { symbol: text, decimals: places };
       },
       (token) => token !== null,
     );
@@ -217,22 +261,21 @@ export function createPreviews({
     return map;
   }
 
-  async function describe(
-    transaction: Transaction,
-  ): Promise<TransactionPreview> {
-    const budget = createBudget();
-    const signal = AbortSignal.timeout(timeoutMs);
+  async function build(transaction: Transaction): Promise<TransactionPreview> {
+    const limits = createLimits();
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const client = await withTimeout(networks.client(), deadline);
+    // After the client, so that it names the same network.
     const networkHash = networks.selected().networkHash ?? "";
     const named = names();
     const label = (address: ContractAddress) => named.get(toBase58(address));
-    const client = await withTimeout(networks.client(), signal);
 
     // Every read ends at the preview's deadline, as not decoded.
     const read = async (address: ContractAddress, context: "root" | "nested") =>
       (client &&
         (await withTimeout(
-          contractAt(client, networkHash, address, context, signal),
-          signal,
+          contractAt(client, networkHash, address, context),
+          deadline,
         ))) ??
       UNKNOWN;
 
@@ -256,47 +299,36 @@ export function createPreviews({
       } catch {
         // Calldata that does not match the spec shows as raw data.
       }
-      if (!decoded) {
+      const key = selectorKey(call.entrypoint);
+      const parameters = contract.parameters.get(key);
+      if (!decoded || !parameters) {
         view.raw = {
           selector: toHex0x(call.entrypoint),
-          calldata: formatBytes(call.calldata, budget),
+          calldata: formatBytes(call.calldata, limits),
         };
         return view;
       }
       view.source = contract.source;
-      view.method = budget.text(
-        `${decoded.interfaceName}.${decoded.methodName}`,
-      );
-      const parameters =
-        contract.spec?.interfaces
-          .find(
-            (entry) =>
-              entry.name === decoded.interfaceName &&
-              entry.vers === decoded.interfaceVersion,
-          )
-          ?.methods.find((method) => method.name === decoded.methodName)
-          ?.args ?? [];
+      view.method = `${limits.name(decoded.interfaceName)}.${limits.name(decoded.methodName)}`;
+      const amounts = AMOUNT_ARGUMENTS.get(key);
       const token =
-        decoded.interfaceName === "ERC20" && client
+        amounts && client
           ? await withTimeout(
-              tokenAt(client, networkHash, call.invoked_address, signal),
-              signal,
+              tokenAt(client, networkHash, call.invoked_address),
+              deadline,
             )
           : null;
+      if (parameters.length > MAX_ARGUMENTS) limits.cut();
       const args = decoded.args ?? {};
       view.arguments = parameters.slice(0, MAX_ARGUMENTS).map((parameter) => {
         const value = args[parameter.name];
         return {
-          name: budget.text(parameter.name),
+          name: limits.name(parameter.name),
           value:
-            token &&
-            AMOUNT_ARGUMENTS.has(parameter.name) &&
-            typeof value === "bigint"
-              ? budget.text(
-                  `${formatUnits(value, token.decimals)} ${token.symbol}`,
-                )
+            token && amounts?.has(parameter.name) && typeof value === "bigint"
+              ? `${formatUnits(value, token.decimals)} ${token.symbol}`
               : formatValue(value, parameter.ty, {
-                  budget,
+                  limits,
                   definitions: contract.definitions,
                   label,
                 }),
@@ -307,10 +339,11 @@ export function createPreviews({
 
     const root = transaction.invocation;
     const rootContract = await read(root.invoked_address, "root");
-    const unwrapped = rootContract.wallet ? walletRequests(root, budget) : null;
+    const unwrapped = rootContract.wallet ? walletRequests(root) : null;
     const calls = unwrapped?.calls ?? [root];
     const shown = calls.slice(0, MAX_DEFAULT_WALLET_CALLS);
     const attached = transaction.contracts_to_deploy;
+    if (attached.length > MAX_ATTACHED) limits.cut();
     const previews = await Promise.all(
       shown.map((call) => describeCall(call, unwrapped ? "nested" : "root")),
     );
@@ -322,19 +355,29 @@ export function createPreviews({
       attachedCode: attached
         .slice(0, MAX_ATTACHED)
         .map((contract) => toBase58(hashContract(contract))),
-      truncated: budget.truncated || attached.length > MAX_ATTACHED,
+      truncated: limits.truncated,
     };
   }
 
-  return { describe };
+  return {
+    /** What a transaction asks for. Never fails. */
+    describe: (transaction: Transaction): Promise<TransactionPreview> =>
+      build(transaction).catch((error: unknown) => {
+        console.error("Could not preview a transaction", error);
+        return UNREADABLE;
+      }),
+  };
 }
 
 export type PreviewsModule = ReturnType<typeof createPreviews>;
 
 const decodeWallet = createContractCallDecoder(DefaultWalletSpec);
 
-/** The calls inside a DefaultWallet root, or null if it is malformed. */
-function walletRequests(root: Invocation, budget: Budget) {
+/**
+ * The calls inside a DefaultWallet root, or null if the wallet cannot read
+ * it. The SDK refuses roots that mint or forward auth tokens.
+ */
+function walletRequests(root: Invocation) {
   try {
     const requests = decodeDefaultWalletRequests(root);
     if (!requests) return null;
@@ -344,20 +387,16 @@ function walletRequests(root: Invocation, budget: Budget) {
         calls: requests.requestedCalls,
         deployment: null,
       };
-    const args = decodeWallet(root)?.args ?? {};
-    const { contract_hash: codeHash, amount } = args;
+    const { contract_hash: codeHash, amount } = decodeWallet(root)?.args ?? {};
+    if (!(codeHash instanceof Uint8Array) || typeof amount !== "bigint")
+      return null;
     return {
       action: "deploy" as const,
       calls: requests.requestedCalls,
-      deployment:
-        codeHash instanceof Uint8Array && typeof amount === "bigint"
-          ? {
-              codeHash: toBase58(codeHash),
-              funding: budget.text(
-                `${formatUnits(amount, NATIVE_DECIMALS)} ${NATIVE_SYMBOL}`,
-              ),
-            }
-          : null,
+      deployment: {
+        codeHash: toBase58(codeHash),
+        funding: `${formatUnits(amount, NATIVE_DECIMALS)} ${NATIVE_SYMBOL}`,
+      },
     };
   } catch {
     return null;
