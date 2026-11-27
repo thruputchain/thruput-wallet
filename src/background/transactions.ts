@@ -498,12 +498,14 @@ export function createTransactions({
     /** Stop tracking a pending transaction. Its outcome stays unknown. */
     stop: (hash: string) => finish(hash, "unknown", NOTES.stopped),
 
-    /** Remove finished records on a network. */
-    async clearFinished(networkId: string) {
+    /** Remove an account's finished records on a network. */
+    async clearFinished(networkId: string, account: string) {
       await item.update((draft) =>
         draft.filter(
           (record) =>
-            record.networkId !== networkId || record.state === "pending",
+            record.networkId !== networkId ||
+            record.account !== account ||
+            record.state === "pending",
         ),
       );
       onChange();
@@ -583,7 +585,7 @@ function depositNote(status: RpcTransactionStatus): string | null {
 }
 
 /** A receipt's final state. A value this client does not know is `unknown`. */
-function outcomeOf(receipt: TransactionReceipt): TransactionState {
+export function outcomeOf(receipt: TransactionReceipt): TransactionState {
   try {
     assertTransactionSuccess(receipt);
     return "succeeded";

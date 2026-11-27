@@ -23,3 +23,8 @@ export function minutesLabel(minutes: number): string {
   const hours = minutes / 60;
   return `${hours} ${hours === 1 ? "hour" : "hours"}`;
 }
+
+/** A page on a network's explorer, such as `/tx/<hash>`. */
+export function explorerLink(base: string, path: string): string {
+  return `${base.replace(/\/+$/, "")}${path}`;
+}

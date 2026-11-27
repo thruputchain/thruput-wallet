@@ -17,7 +17,7 @@ import {
 } from "@thruputchain/client";
 import { ERC20, ERC20Metadata } from "@thruputchain/client/contracts";
 import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
-import { afterAll, beforeAll, describe, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   callWallet,
   startWallet,
@@ -116,6 +116,14 @@ describe(`portfolio and sends (${BROWSER})`, () => {
     });
     await owner.executeAndWait({
       invocation: ERC20.v0_1.mint.invocation(deployment.address, GAS, {
+        receiver: owner.account.address,
+        amount: 1_500_000n,
+      }),
+      gasLimit: gasAmount(10_000_000n),
+    });
+    // A transfer, not a mint, so the history shows it as received.
+    await owner.executeAndWait({
+      invocation: ERC20.v0_1.transfer.invocation(deployment.address, GAS, {
         receiver: addressFromBase58(setup.account.address),
         amount: 1_500_000n,
       }),
@@ -229,5 +237,87 @@ describe(`portfolio and sends (${BROWSER})`, () => {
         ).value === 500_000n,
       "the recipient's token balance",
     );
+  });
+
+  it("shows the history that the node indexed for the account", async () => {
+    const { wallet, account } = setup;
+    // Every page of the wallet's history.
+    type Item = { kind: string; hash: string; amount?: string };
+    const items: Item[] = [];
+    let cursors: unknown;
+    for (let i = 0; i < 20; i++) {
+      const page = await callWallet<{
+        items: Item[];
+        cursors: unknown;
+        hasMore: boolean;
+      }>(wallet, "getHistory", {
+        account: account.address,
+        ...(cursors ? { cursors } : {}),
+      });
+      items.push(...page.items);
+      if (!page.hasMore) break;
+      cursors = page.cursors;
+    }
+    // The node's own index of the account's transactions.
+    const expected: string[] = [];
+    let cursor: string | undefined;
+    for (;;) {
+      const page = await client.getTransactionsByRootAddress({
+        address: addressFromBase58(account.address),
+        limit: 50,
+        ...(cursor
+          ? { cursor }
+          : { start: { anchor: { kind: "atEnd" }, order: "descending" } }),
+      });
+      expected.push(
+        ...page.transactions.map((ref) => toBase58(ref.transactionHash)),
+      );
+      if (!page.nextCursor) break;
+      cursor = page.nextCursor;
+    }
+    expect(
+      items.filter((item) => item.kind === "sent").map((item) => item.hash),
+    ).toEqual(expected);
+    expect(expected.length).toBeGreaterThanOrEqual(2); // Two sends.
+    // The faucet and the 1.5 transfer arrived as native transfers.
+    const received = items.filter((item) => item.kind === "received");
+    expect(received.map((item) => item.amount)).toEqual(
+      expect.arrayContaining(["1.5 native tokens", "1.5 tUSDC"]),
+    );
+
+    await wallet.click("Activity");
+    await waitFor(
+      async () => {
+        const text = await wallet.bodyText();
+        // Newest first: the sends came after the transfers in.
+        const order = [
+          "Send 0.5 tUSDC",
+          "Send 1.25 native tokens",
+          "Received 1.5 tUSDC",
+        ].map((entry) => text.indexOf(entry));
+        return order.every(
+          (at, i) => at >= 0 && (i === 0 || at > order[i - 1]!),
+        );
+      },
+      "the history in Activity",
+      { context: () => wallet.bodyText() },
+    );
+    // Refresh shows a transfer that arrived while Activity was open.
+    const sender = await funder(setup.node.rpcUrl);
+    await sender.executeAndWait({
+      invocation: ERC20.v0_1.transfer.invocation(NATIVE_TOKEN_ADDRESS, GAS, {
+        receiver: addressFromBase58(account.address),
+        amount: parseUnits("0.25", 7),
+      }),
+      gasLimit: gasAmount(10_000_000n),
+    });
+    await wallet.click("Refresh");
+    await waitFor(
+      async () =>
+        (await wallet.bodyText()).includes("Received 0.25 native tokens"),
+      "the new transfer after a refresh",
+      { context: () => wallet.bodyText() },
+    );
+    await wallet.click("Home");
   });
 });

@@ -2,6 +2,7 @@ import { WalletError } from "@/shared/errors";
 import type { WalletState } from "@/shared/messages";
 import type { AccountsModule } from "./accounts";
 import type { AirdropsModule } from "./airdrops";
+import type { HistoryModule } from "./history";
 import type { ApprovalsModule } from "./approvals";
 import type { NetworksModule } from "./networks";
 import type { ProviderModule } from "./provider";
@@ -23,6 +24,7 @@ export interface HandlerDeps {
   tokens: TokensModule;
   airdrops: AirdropsModule;
   sends: SendsModule;
+  history: HistoryModule;
 }
 
 /** The background side of every UI operation. */
@@ -37,6 +39,7 @@ export function createHandlers({
   tokens,
   airdrops,
   sends,
+  history,
 }: HandlerDeps): Handlers {
   const state = (): WalletState => ({
     hasVault: accounts.hasVault(),
@@ -153,6 +156,13 @@ export function createHandlers({
     },
     prepareSend: (request) => sends.prepare(request),
     confirmSend: ({ id }) => sends.confirm(id),
+    getHistory: ({ account, cursors }) => {
+      // The page names the account it is for, so a page that a switch
+      // overtakes cannot show under another account.
+      if (!accounts.list().some((entry) => entry.address === account))
+        throw new WalletError("invalidInput", "Unknown account");
+      return history.page(account, cursors);
+    },
     listTransactions: async () => transactions.list(networks.selected().id),
     resendTransaction: async ({ hash }) => {
       // A broadcast needs an unlocked session, as approvals do. A lock while
@@ -167,8 +177,8 @@ export function createHandlers({
       await transactions.stop(hash);
       return null;
     },
-    clearTransactions: async () => {
-      await transactions.clearFinished(networks.selected().id);
+    clearTransactions: async ({ account }) => {
+      await transactions.clearFinished(networks.selected().id, account);
       return null;
     },
   };
