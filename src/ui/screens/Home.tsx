@@ -95,7 +95,11 @@ function Holdings({
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => go("receive")}>Receive</Button>
         {portfolio.data?.faucet && (
-          <Faucet unfinished={portfolio.data.airdropUnfinished} />
+          // A new account or network starts with no request result.
+          <Faucet
+            key={`${portfolio.data.networkHash}:${portfolio.data.account}`}
+            unfinished={portfolio.data.airdropUnfinished}
+          />
         )}
       </div>
       {portfolio.isError && (

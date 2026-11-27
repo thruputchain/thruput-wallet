@@ -36,6 +36,13 @@ const BLANK = /[\p{Default_Ignorable_Code_Point}\p{White_Space}\uFFFD]/gu;
 /** Whether text has a character that shows, after cleaning. */
 const visible = (text: string) => clean(text).replace(BLANK, "") !== "";
 
+/** A token name to show, or null if it would show nothing. */
+function shownName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = shown(value, MAX_NAME);
+  return visible(text) ? text : null;
+}
+
 /** Text from a contract: cleaned, trimmed and cut to whole characters. */
 const shown = (text: string, max: number) =>
   Array.from(clean(text).trim()).slice(0, max).join("");
@@ -103,9 +110,13 @@ export function createTokens({ store, networks }: TokensOptions) {
       decimals.kind === "return" && typeof decimals.value === "bigint"
         ? Number(decimals.value)
         : Number.NaN;
-    const text = symbol.kind === "return" ? symbol.value : null;
+    const text =
+      symbol.kind === "return" && typeof symbol.value === "string"
+        ? shown(symbol.value, MAX_SYMBOL)
+        : null;
+    // Visible after shortening: a long symbol can start with blank fillers.
     if (
-      typeof text !== "string" ||
+      text === null ||
       !visible(text) ||
       !(places >= 0 && places <= MAX_DECIMALS)
     )
@@ -120,13 +131,8 @@ export function createTokens({ store, networks }: TokensOptions) {
         "A token symbol cannot claim to be the native token",
       );
     return {
-      symbol: shown(text, MAX_SYMBOL),
-      name:
-        name.kind === "return" &&
-        typeof name.value === "string" &&
-        visible(name.value)
-          ? shown(name.value, MAX_NAME)
-          : null,
+      symbol: text,
+      name: shownName(name.kind === "return" ? name.value : null),
       decimals: places,
     };
   }
@@ -179,16 +185,23 @@ export function createTokens({ store, networks }: TokensOptions) {
       )
         throw new WalletError("networkChanged", "The network changed");
       assertCurrent();
-      await item.update((draft) => [
-        ...draft.filter(
+      // Check again in the store queue: another page may have added tokens
+      // while this one read the contract.
+      await item.update((draft) => {
+        const onNetwork = draft.filter(
           (entry) =>
-            !(
-              entry.networkId === token.networkId &&
-              entry.address === token.address
-            ),
-        ),
-        token,
-      ]);
+            entry.networkId === token.networkId &&
+            entry.networkHash === token.networkHash,
+        );
+        if (onNetwork.some((entry) => entry.address === token.address))
+          throw new WalletError("invalidInput", "This token is already added");
+        if (onNetwork.length >= MAX_TOKENS)
+          throw new WalletError(
+            "invalidInput",
+            `A network can have at most ${MAX_TOKENS} tokens`,
+          );
+        return [...draft, token];
+      });
       const { networkId: _id, networkHash: _hash, ...view } = token;
       return view;
     },

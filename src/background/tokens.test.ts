@@ -192,4 +192,18 @@ describe("tokens", () => {
     await tokens.clear();
     expect(tokens.list()).toEqual([]);
   });
+
+  it("keeps the limit when two pages add tokens at once", async () => {
+    const tokens = await start();
+    for (let i = 0; i < MAX_TOKENS - 1; i++)
+      await tokens.add(toBase58(new Uint8Array(32).fill(i + 10)));
+    const results = await Promise.allSettled([
+      tokens.add(toBase58(new Uint8Array(32).fill(200))),
+      tokens.add(toBase58(new Uint8Array(32).fill(201))),
+    ]);
+    expect(
+      results.filter((result) => result.status === "rejected"),
+    ).toHaveLength(1);
+    expect(tokens.list()).toHaveLength(MAX_TOKENS);
+  });
 });
