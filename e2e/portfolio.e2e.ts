@@ -302,6 +302,22 @@ describe(`portfolio and sends (${BROWSER})`, () => {
       "the history in Activity",
       { context: () => wallet.bodyText() },
     );
+    // Refresh shows a transfer that arrived while Activity was open.
+    const sender = await funder(setup.node.rpcUrl);
+    await sender.executeAndWait({
+      invocation: ERC20.v0_1.transfer.invocation(NATIVE_TOKEN_ADDRESS, GAS, {
+        receiver: addressFromBase58(account.address),
+        amount: parseUnits("0.25", 7),
+      }),
+      gasLimit: gasAmount(10_000_000n),
+    });
+    await wallet.click("Refresh");
+    await waitFor(
+      async () =>
+        (await wallet.bodyText()).includes("Received 0.25 native tokens"),
+      "the new transfer after a refresh",
+      { context: () => wallet.bodyText() },
+    );
     await wallet.click("Home");
   });
 });

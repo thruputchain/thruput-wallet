@@ -1,4 +1,8 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useId, type ReactNode } from "react";
 import type {
   HistoryCursors,
@@ -174,11 +178,16 @@ const OUTCOMES: Record<
   unknown: STATES.unknown,
 };
 
+const historyKey = (
+  network: { id: string; networkHash: string | null },
+  address: string | undefined,
+) => ["wallet", "history", network.id, network.networkHash, address];
+
 /** The account's history from the chain, a page at a time. */
 function useHistory(address: string | undefined) {
   const { network } = useLoadedState();
   return useInfiniteQuery({
-    queryKey: ["wallet", "history", network.id, network.networkHash, address],
+    queryKey: historyKey(network, address),
     enabled: address !== undefined,
     queryFn: async ({ pageParam }) => {
       const page = await callWallet("getHistory", {
@@ -213,6 +222,7 @@ function History({
   items: HistoryItem[];
 }) {
   const state = useLoadedState();
+  const queryClient = useQueryClient();
   const pages = history.data?.pages ?? [];
   const last = pages.at(-1);
   const explorer = state.network.explorerUrl;
@@ -221,11 +231,27 @@ function History({
     <div className="grid gap-2">
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-sm/5 font-medium text-foreground">History</h2>
-        {explorer && (
-          <ExplorerLink href={explorerLink(explorer, `/address/${address}`)}>
-            Account in explorer
-          </ExplorerLink>
-        )}
+        <div className="flex items-center gap-3">
+          {explorer && (
+            <ExplorerLink href={explorerLink(explorer, `/address/${address}`)}>
+              Account in explorer
+            </ExplorerLink>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={history.isFetching}
+            // Back to the newest page: one read, not a reload of every page.
+            onClick={() =>
+              void queryClient.resetQueries({
+                queryKey: historyKey(state.network, address),
+                exact: true,
+              })
+            }
+          >
+            Refresh
+          </Button>
+        </div>
       </div>
       <p className="text-xs/4 text-muted-foreground">
         Transactions that this account sent, and incoming transfers of the
