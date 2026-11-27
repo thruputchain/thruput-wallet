@@ -60,12 +60,19 @@ interface KnownDocument {
 export const MAX_EXPIRY_BLOCKS = 1_800n;
 
 /**
- * Refuse a transaction that the user cannot review in full: one with calls
- * or grants that the preview does not show, or an expiry that the wallet
- * cannot check or that is too far away.
+ * Refuse a transaction that the user cannot review in full: one that the
+ * preview cannot read, one with calls or grants that it does not show, or
+ * an expiry that the wallet cannot check or that is too far away.
  */
 function assertReviewable(summary: TransactionSummary) {
   const { preview, blocksLeft } = summary;
+  // The root is the user's DefaultWallet, so a request that the wallet can
+  // read is an execute or a deploy. An unread one could hide anything.
+  if (preview.action === "unknown")
+    throw new WalletProviderError(
+      -32603,
+      "The wallet could not read this transaction. Try again.",
+    );
   if (preview.omitted > 0 || preview.omittedGrants > 0)
     throw new WalletProviderError(
       -32602,
@@ -463,13 +470,14 @@ export function createProvider({
     } finally {
       previewing.delete(origin);
     }
-    assertReviewable(summary);
     // The page, the session or the site's access can change at each wait.
     const checkpoint = () => {
       if (!isOpen()) throw new WalletProviderError(4900, "The page closed");
       assertAllowed(started, scope);
     };
+    // First, so that a change during the preview reports as a change.
     checkpoint();
+    assertReviewable(summary);
     await approvals.requestSign({
       origin,
       documentId,

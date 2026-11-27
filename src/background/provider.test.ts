@@ -673,10 +673,14 @@ describe("signing", () => {
     expect(setup.opened).toEqual([]);
   });
 
-  it("refuses calls or grants that the preview cannot show", async () => {
+  it("refuses a transaction, calls or grants that the preview cannot show", async () => {
     const setup = await connected();
     const summarize = setup.previews.summarize.bind(setup.previews);
-    for (const hidden of [{ omitted: 1 }, { omittedGrants: 1 }]) {
+    for (const hidden of [
+      { omitted: 1 },
+      { omittedGrants: 1 },
+      { action: "unknown" as const, calls: [] },
+    ]) {
       vi.spyOn(setup.previews, "summarize").mockImplementationOnce(
         async (...args) => {
           const summary = await summarize(...args);
@@ -691,7 +695,7 @@ describe("signing", () => {
           transaction: unsignedTransaction(0),
         },
       });
-      expect(error).toMatchObject({ code: -32602 });
+      expect(error!.code).toBeLessThan(-32000);
     }
     expect(setup.opened).toEqual([]);
   });
@@ -818,7 +822,7 @@ describe("signing", () => {
         state: "pending",
         origin: ORIGIN,
         // The fake node serves no specs, so the preview cannot read it.
-        summary: "Transaction",
+        summary: "Send 0.0000001 native tokens",
       }),
     ]);
   });

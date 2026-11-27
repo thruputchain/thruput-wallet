@@ -384,7 +384,8 @@ describe("previews", () => {
     const previews = setup();
     await previews.describe(transaction([votingCall("open_poll", [1n])]));
     await previews.describe(transaction([votingCall("close_poll", [1n])]));
-    expect(actions.getEffectiveContractSpec).toHaveBeenCalledTimes(2); // The wallet root, then Voting.
+    // Only Voting: the wallet's own account decodes as a DefaultWallet.
+    expect(actions.getEffectiveContractSpec).toHaveBeenCalledOnce();
   });
 
   it("reads a contract that was not deployed again next time", async () => {
@@ -409,10 +410,10 @@ describe("previews", () => {
     const preview = await setup({
       client: () => Promise.reject(new Error("offline")),
     }).describe(transaction([votingCall("open_poll", [1n])]));
-    // Without the root's spec, the wallet cannot see inside it.
+    // The wallet's own root still decodes, so every call shows, raw.
     expect(preview).toMatchObject({
-      action: "unknown",
-      calls: [{ source: "none" }],
+      action: "execute",
+      calls: [{ source: "none", method: null }],
     });
   });
 

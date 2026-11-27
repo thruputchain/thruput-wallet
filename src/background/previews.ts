@@ -29,6 +29,7 @@ import {
 import {
   DefaultWallet,
   ERC20Metadata,
+  DefaultWalletSpec,
   ERC20Spec,
 } from "@thruputchain/client/contracts";
 import { MAX_DEFAULT_WALLET_CALLS } from "@thruputchain/client/provider";
@@ -146,6 +147,11 @@ function known(
 }
 
 const NATIVE_TOKEN_CONTRACT = known("builtin", ERC20Spec);
+/**
+ * The wallet's own accounts are DefaultWallets, so their root calls decode
+ * without a read: a slow node cannot hide what a transaction asks for.
+ */
+const OWN_WALLET_CONTRACT = known("builtin", DefaultWalletSpec, true);
 
 /** The preview of a transaction that the wallet cannot read at all. */
 const UNREADABLE: TransactionPreview = {
@@ -379,7 +385,11 @@ export function createPreviews({
     };
 
     const root = transaction.invocation;
-    const rootContract = await read(root.invoked_address, "root");
+    const rootContract = accounts
+      .list()
+      .some((account) => account.address === toBase58(root.invoked_address))
+      ? OWN_WALLET_CONTRACT
+      : await read(root.invoked_address, "root");
     const unwrapped = rootContract.wallet ? walletRequests(root) : null;
     const calls = unwrapped?.calls ?? [{ invocation: root, tokens: [] }];
     const shown = calls.slice(0, MAX_DEFAULT_WALLET_CALLS);
@@ -441,10 +451,9 @@ export function createPreviews({
     });
 
   /**
-   * The account's free native balance in base units, or null if unknown. The
-   * time limit covers the whole lookup, including the network connection.
+   * A quick read for the review, or null when it fails or is slow. The time
+   * limit covers the whole read, including the network connection.
    */
-  /** A quick read for the review, or null when it fails or is slow. */
   async function quickRead<T>(
     read: (client: CoreThruputClient, signal: AbortSignal) => Promise<T>,
   ): Promise<T | null> {
