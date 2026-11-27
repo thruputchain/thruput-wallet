@@ -211,6 +211,12 @@ async function launchFirefox(): Promise<WalletBrowser> {
           ),
           ELEMENT_TIMEOUT_MS,
         );
+        // Bring it to the middle of the view: a sticky bar can cover the
+        // bottom edge, where WebDriver scrolls by default.
+        await driver.executeScript(
+          "arguments[0].scrollIntoView({ block: 'center' });",
+          button,
+        );
         await button.click();
       },
       async fill(label, value) {

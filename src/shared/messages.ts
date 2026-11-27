@@ -151,6 +151,8 @@ export interface PreparedSend {
   amount: string;
   /** The token's contract address, base58, or null for the native token. */
   token: string | null;
+  /** The sending account address, base58. */
+  account: string;
   /** What the user should know, such as a storage deposit. */
   notes: string[];
   transaction: TransactionSummary;

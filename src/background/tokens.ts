@@ -160,14 +160,10 @@ export function createTokens({ store, networks }: TokensOptions) {
           "invalidInput",
           "The native token is always shown",
         );
-      // Connect first: the first use of Futurenet learns its identity.
-      const client = await networks.client();
-      const network = networks.selected();
-      if (network.networkHash === null)
-        throw new WalletError("unavailable", "The network is not available");
-      if (list().some((token) => token.address === base58))
+      const { client, network } = await networks.connect();
+      if (list(network).some((token) => token.address === base58))
         throw new WalletError("invalidInput", "This token is already added");
-      if (list().length >= MAX_TOKENS)
+      if (list(network).length >= MAX_TOKENS)
         throw new WalletError(
           "invalidInput",
           `A network can have at most ${MAX_TOKENS} tokens`,
@@ -224,9 +220,7 @@ export function createTokens({ store, networks }: TokensOptions) {
      * that the result never mixes two networks.
      */
     async balances(account: string) {
-      // Connect first: the first use of Futurenet learns its identity.
-      const client = await networks.client();
-      const network = networks.selected();
+      const { client, network } = await networks.connect();
       const tokens = list(network);
       const unchanged = () => {
         const current = networks.selected();

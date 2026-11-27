@@ -133,6 +133,36 @@ describe("built-in networks", () => {
   });
 });
 
+describe("connect", () => {
+  it("returns the client with its network, and allows the first Futurenet hash", async () => {
+    const { networks } = await start();
+    const { network } = await networks.connect();
+    expect(network).toMatchObject({ id: "futurenet", networkHash: HASH_A });
+  });
+
+  it("refuses a client when the selection changes while it connects", async () => {
+    const { networks } = await start();
+    await networks.client(); // Learn the Futurenet hash first.
+    await networks.add({
+      name: "Custom",
+      rpcUrl: CUSTOM_URL,
+      networkHash: HASH_B,
+    });
+    expect(networks.selected().rpcUrl).toBe(CUSTOM_URL);
+    // A fresh connection for the custom network is slow.
+    let release: (() => void) | undefined;
+    connect.mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return connectFake(...args);
+    });
+    const connecting = networks.connect();
+    await vi.waitFor(() => expect(release).toBeDefined());
+    await networks.select("futurenet");
+    release!();
+    await expect(connecting).rejects.toMatchObject({ code: "networkChanged" });
+  });
+});
+
 describe("resets", () => {
   it("detects a new identity and refuses the old pin until the user confirms", async () => {
     const { networks, session } = await start();

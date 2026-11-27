@@ -311,7 +311,7 @@ export function createNetworks({
     });
   }
 
-  return {
+  const api = {
     list,
     selected,
 
@@ -349,6 +349,31 @@ export function createNetworks({
           `Cannot reach ${network.name} at ${network.rpcUrl}`,
         );
       }
+    },
+
+    /**
+     * A client together with the network it belongs to. Throws
+     * `networkChanged` if the selection changes while it connects. Learning
+     * the first Futurenet hash is not a change.
+     */
+    async connect(): Promise<{
+      client: CoreThruputClient;
+      network: WalletNetwork & { networkHash: string };
+    }> {
+      const before = selected();
+      const client = await api.client();
+      const network = selected();
+      if (
+        network.id !== before.id ||
+        network.networkHash === null ||
+        (before.networkHash !== null &&
+          before.networkHash !== network.networkHash)
+      )
+        throw new WalletError("networkChanged", "The network changed");
+      return {
+        client,
+        network: { ...network, networkHash: network.networkHash },
+      };
     },
 
     /** Check a network's identity now, for the status display. */
@@ -483,6 +508,7 @@ export function createNetworks({
         networkEnded(id);
       }),
   };
+  return api;
 }
 
 export type NetworksModule = ReturnType<typeof createNetworks>;

@@ -155,14 +155,16 @@ function Review({
 }) {
   const state = useLoadedState();
   const confirm = useWalletAction("confirmSend");
+  // The account that the transfer was prepared for, not the live selection.
   const account = state.accounts.find(
-    (entry) => entry.id === state.selectedAccountId,
+    (entry) => entry.address === prepared.account,
   );
   return (
     <Page
       title={`Send ${prepared.amount}`}
       description="Check the transfer before you send it."
-      onBack={onBack}
+      // While the wallet sends, leaving would not cancel the transfer.
+      {...(!confirm.isPending && { onBack })}
     >
       <div className="grid gap-0.5 text-sm/5">
         <p className="text-muted-foreground">To</p>
@@ -184,12 +186,10 @@ function Review({
       {prepared.notes.map((note) => (
         <Notice key={note}>{note}</Notice>
       ))}
-      {account && (
-        <TransactionReview
-          transaction={prepared.transaction}
-          account={{ name: account.name, address: account.address }}
-        />
-      )}
+      <TransactionReview
+        transaction={prepared.transaction}
+        account={{ name: account?.name, address: prepared.account }}
+      />
       {confirm.error && (
         <Notice tone="error">{errorMessage(confirm.error)}</Notice>
       )}

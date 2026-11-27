@@ -133,17 +133,13 @@ export function createSends({
           "Enter an address that starts with Z, or a base58 address",
         );
       }
-      // Connect first: the first use of Futurenet learns its identity.
-      const client = await networks.client();
-      const network = networks.selected();
-      if (network.networkHash === null)
-        throw new WalletError("unavailable", "The network is not available");
+      const { client, network } = await networks.connect();
       // A full queue must fail before the review, not after it.
       transactions.assertRoom(network.id, 0);
       const native = request.token === null;
       const token = native
         ? { address: NATIVE, symbol: NATIVE_SYMBOL, decimals: NATIVE_DECIMALS }
-        : tokens.list().find((entry) => entry.address === request.token);
+        : tokens.list(network).find((entry) => entry.address === request.token);
       if (!token)
         throw new WalletError(
           "invalidInput",
@@ -284,6 +280,7 @@ export function createSends({
         recipient: addressToStrkey(recipient),
         amount: show(amount),
         token: native ? null : token.address,
+        account: account.address,
         notes,
         transaction: summary,
       };
