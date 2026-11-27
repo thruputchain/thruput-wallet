@@ -40,7 +40,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountsModule } from "./accounts";
 import type { NetworksModule } from "./networks";
-import { createPreviews } from "./previews";
+import { createPreviews, summaryOf } from "./previews";
 
 const actions = vi.hoisted(() => ({
   getEffectiveContractSpec: vi.fn(),
@@ -628,5 +628,24 @@ describe("previews", () => {
     );
     expect(preview.action).toBe("unknown");
     expect(actions.getEffectiveContractSpec).not.toHaveBeenCalled();
+  });
+
+  it("summarizes a transaction for the activity list", async () => {
+    const previews = setup();
+    expect(
+      summaryOf(
+        await previews.describe(transaction([votingCall("open_poll", [1n])])),
+      ),
+    ).toBe("Voting.open_poll");
+    expect(
+      summaryOf(
+        await previews.describe(
+          transaction([
+            votingCall("open_poll", [1n]),
+            votingCall("close_poll", [1n]),
+          ]),
+        ),
+      ),
+    ).toBe("2 calls");
   });
 });

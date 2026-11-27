@@ -10,6 +10,7 @@ import {
   sendTransaction,
   toBase58,
   toHex0x,
+  type CoreThruputClient,
   type Transaction,
 } from "@thruputchain/client";
 import {
@@ -47,7 +48,7 @@ import type { AccountsModule } from "./accounts";
 import type { ApprovalsModule } from "./approvals";
 import type { ConnectionsModule } from "./connections";
 import type { NetworksModule } from "./networks";
-import type { PreviewsModule } from "./previews";
+import { summaryOf, type PreviewsModule } from "./previews";
 import type { SessionModule } from "./session";
 import {
   signedDigest,
@@ -55,6 +56,7 @@ import {
   type SignedScope,
 } from "./signatures";
 import type { Store } from "./store";
+import type { TransactionsModule } from "./transactions";
 
 /** A document that has used the wallet, so that it gets session changes. */
 interface KnownDocument {
@@ -80,6 +82,7 @@ export interface ProviderOptions {
   approvals: ApprovalsModule;
   signatures: SignedApprovalsModule;
   previews: PreviewsModule;
+  transactions: TransactionsModule;
   /** Resolves when storage has loaded. Ports can connect before that. */
   ready?: () => Promise<void>;
   /** Send a session change to a tab. Tests replace this. */
@@ -109,6 +112,7 @@ export function createProvider({
   approvals,
   signatures,
   previews,
+  transactions,
   ready: loaded = () => Promise.resolve(),
   sendChange = (tabId, message) =>
     browser.tabs.sendMessage(tabId, message, { frameId: 0 }),
@@ -457,7 +461,7 @@ export function createProvider({
     // Before the write, so that an approval never outlives a lock that
     // cleared the others.
     checkpoint();
-    await signatures.add(scope, result);
+    await signatures.add(scope, result, summaryOf(summary.preview));
     try {
       checkpoint();
     } catch (error) {
@@ -548,24 +552,72 @@ export function createProvider({
   ): Promise<{ hash: string }> {
     const started = session.epoch();
     const { scope } = await scopeOf(origin, params);
+    // Before the approval is used, so that a full queue does not waste it.
+    try {
+      transactions.assertRoom(scope.networkId, params.signedTransaction.length);
+    } catch (error) {
+      throw new WalletProviderError(
+        -32002,
+        error instanceof Error ? error.message : "The wallet is busy",
+      );
+    }
     const approval = await signatures.take(scope, params.signedTransaction);
     if (!approval)
       throw new WalletProviderError(
         4100,
         "The wallet has no unused approval for this transaction",
       );
-    try {
-      const client = await networks.client();
-      // A lock, a network change, a disconnect or a closed page during the
-      // waits above ends the approval, even after it was taken.
+    // A lock, a network change, a disconnect or a closed page during a wait
+    // ends the approval, even after it was taken.
+    const checkpoint = () => {
       if (!isOpen()) throw new WalletProviderError(4900, "The page closed");
       assertAllowed(started, scope);
+    };
+    let client: CoreThruputClient;
+    try {
+      client = await networks.client();
+    } catch (error) {
+      throw submissionError(error);
+    }
+    checkpoint();
+    // Save before the broadcast, so that the wallet never loses track of it.
+    let saved: { hash: string; created: boolean };
+    try {
+      saved = await transactions.add({
+        networkId: scope.networkId,
+        networkHash: scope.networkHash,
+        account: scope.account,
+        origin,
+        summary: approval.summary,
+        signedTransaction: params.signedTransaction,
+      });
+    } catch {
+      throw new WalletProviderError(
+        -32603,
+        "The wallet could not save the transaction, so it did not send it. Sign it again.",
+      );
+    }
+    // Only this submission's own record may be removed: an earlier
+    // submission of the same bytes may have sent them.
+    const { hash, created } = saved;
+    try {
+      checkpoint();
+    } catch (error) {
+      if (created) await transactions.remove(hash).catch(() => undefined);
+      throw error;
+    }
+    try {
       await sendTransaction(
         client,
         parseSignedTransactionHex(params.signedTransaction),
       );
     } catch (error) {
+      const outcome = sendOutcome(error);
+      if (outcome === "refused" || (outcome === "notSubmitted" && created))
+        await transactions.sendFailed(hash, outcome).catch(() => undefined);
       throw submissionError(error);
+    } finally {
+      void transactions.track();
     }
     return { hash: approval.hash };
   }
@@ -712,20 +764,35 @@ function toProviderError(error: unknown): WalletProviderError {
 export function submissionError(error: unknown): WalletProviderError {
   if (error instanceof WalletProviderError || error instanceof WalletError)
     return toProviderError(error);
-  if (isThruputError(error) && error.transaction?.reason === "nodeRejected")
-    return new WalletProviderError(
-      -32603,
-      `The network refused the transaction: ${error.message.slice(0, 256)}`,
-    );
-  if (isThruputError(error) && error.transaction?.outcome === "notSubmitted")
-    return new WalletProviderError(
-      -32603,
-      "The wallet did not send the transaction",
-    );
-  return new WalletProviderError(
-    -32603,
-    "The wallet could not confirm the submission. Check the transaction hash before you try again.",
-  );
+  switch (sendOutcome(error)) {
+    case "refused":
+      return new WalletProviderError(
+        -32603,
+        `The network refused the transaction: ${(error as Error).message.slice(0, 256)}`,
+      );
+    case "notSubmitted":
+      return new WalletProviderError(
+        -32603,
+        "The wallet did not send the transaction",
+      );
+    case "unknown":
+      return new WalletProviderError(
+        -32603,
+        "The wallet could not confirm the submission. Check the transaction hash before you try again.",
+      );
+  }
+}
+
+/**
+ * What a failed send means, from the facts the SDK attaches. Only a refusal
+ * from the node or a failure before dispatch proves that the transaction did
+ * not reach the network.
+ */
+function sendOutcome(error: unknown): "refused" | "notSubmitted" | "unknown" {
+  if (!isThruputError(error)) return "unknown";
+  if (error.transaction?.reason === "nodeRejected") return "refused";
+  if (error.transaction?.outcome === "notSubmitted") return "notSubmitted";
+  return "unknown";
 }
 
 function toErrorData(error: unknown): ProviderErrorData {

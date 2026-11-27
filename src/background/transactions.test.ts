@@ -1,0 +1,489 @@
+import {
+  blockHeight,
+  createPubkeyAccount,
+  defaultWalletAdapter,
+  deserializeSignedTransaction,
+  Ed25519Signer,
+  gasAmount,
+  hashFromBase58,
+  hashSignedTransaction,
+  networkHash,
+  toBase58,
+  toHex0x,
+  type CoreThruputClient,
+} from "@thruputchain/client";
+import { ERC20 } from "@thruputchain/client/contracts";
+import {
+  createTransaction,
+  serializeSignedTransaction,
+  signTransaction,
+} from "@thruputchain/client/transaction";
+import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeBrowser } from "wxt/testing/fake-browser";
+import type { NetworksModule } from "./networks";
+import { createStore } from "./store";
+import {
+  createTransactions,
+  EXPIRY_MARGIN,
+  MAX_FINISHED,
+  MAX_PENDING,
+  MAX_PENDING_CHARS,
+  TRANSACTIONS_ALARM,
+} from "./transactions";
+
+const HASH = "DFizVugYrvktaiKivvCx2P1ApArLuyYmH6vN3HN7FcNT";
+const signer = Ed25519Signer.fromSeed(new Uint8Array(32).fill(3));
+const account = createPubkeyAccount({ signer, nonce: 0n });
+let nonce = 0n;
+
+/** A signed native transfer that expires after `expiry`, as hex. */
+async function signed(expiry = 100n) {
+  const transaction = createTransaction({
+    invocation: defaultWalletAdapter.createRootInvocation(account.address, {
+      invocation: ERC20.v0_1.transfer.invocation(
+        NATIVE_TOKEN_ADDRESS,
+        gasAmount(500_000n),
+        { receiver: account.address, amount: 1n },
+      ),
+      gasLimit: gasAmount(1_000_000n),
+    }),
+    uniquifier: { block_expiry_height: blockHeight(expiry), nonce: ++nonce },
+    contracts_to_deploy: [],
+    auth_claim: account.authClaim,
+  });
+  const result = await signTransaction(
+    transaction,
+    [{ signer, publicKeyId: 0n }],
+    networkHash(hashFromBase58(HASH)),
+  );
+  return toHex0x(serializeSignedTransaction(result));
+}
+
+type Status = "pending" | "committed" | "retry" | "dropped" | "unknown";
+
+/** A fake node: a chain tip, statuses and receipts by transaction hash. */
+function fakeNode() {
+  const node = {
+    tip: 10n,
+    statuses: new Map<string, Status>(),
+    receipts: new Map<string, "return" | "abort">(),
+    /** Runs while the node answers a status request. */
+    onStatus: () => {},
+    sent: [] as string[],
+    client: {
+      discovery: { network: { networkHash: hashFromBase58(HASH) } },
+      getChainTip: async () => ({ blockHeight: node.tip }),
+      getTransactionReceipt: async ({
+        transactionHash,
+      }: {
+        transactionHash: Uint8Array;
+      }) => {
+        const result = node.receipts.get(toBase58(transactionHash));
+        if (!result) return null;
+        return {
+          transactionHash,
+          blockHeight: node.tip,
+          events: [],
+          gasUsed: "1",
+          execution:
+            result === "return"
+              ? { result: "return", returnData: new Uint8Array() }
+              : { result: "abort", abortData: new Uint8Array() },
+        };
+      },
+      getTransactionStatus: async ({
+        transactionHash,
+      }: {
+        transactionHash: Uint8Array;
+      }) => {
+        node.onStatus();
+        const status =
+          node.statuses.get(toBase58(transactionHash)) ?? "unknown";
+        if (status === "retry" || status === "dropped")
+          return { status, error: { code: 7, source: "scheduler" } };
+        if (status === "committed") return { status, blockHeight: node.tip };
+        return { status };
+      },
+      sendTransaction: async ({
+        signedTransaction,
+      }: {
+        signedTransaction: Uint8Array;
+      }) => {
+        const hash = hashSignedTransaction(
+          deserializeSignedTransaction(signedTransaction),
+        );
+        node.sent.push(toBase58(hash));
+        return { admission: "accepted", transactionHash: hash };
+      },
+    },
+  };
+  return node;
+}
+
+let time: number;
+let node: ReturnType<typeof fakeNode>;
+let selected: { id: string; networkHash: string | null };
+let networkList: { id: string; networkHash: string | null }[];
+
+beforeEach(() => {
+  fakeBrowser.reset();
+  time = 1_000_000;
+  node = fakeNode();
+  selected = { id: "local", networkHash: HASH };
+  networkList = [selected];
+});
+
+/** The module over storage that persists between calls, as after a restart. */
+async function start() {
+  const store = createStore();
+  const onChange = vi.fn();
+  const schedule = vi.fn();
+  const transactions = createTransactions({
+    store,
+    networks: {
+      selected: () => selected,
+      list: () => networkList,
+      client: async () => node.client as unknown as CoreThruputClient,
+    } as unknown as NetworksModule,
+    onChange,
+    now: () => time,
+    schedule,
+  });
+  await store.load();
+  return { transactions, onChange, schedule };
+}
+
+const entry = (signedTransaction: string, networkId = "local") => ({
+  networkId,
+  networkHash: HASH,
+  account: toBase58(account.address),
+  origin: "https://app.example",
+  summary: "ERC20.transfer",
+  signedTransaction,
+});
+
+const only = (
+  transactions: Awaited<ReturnType<typeof start>>["transactions"],
+) => transactions.list("local")[0];
+
+describe("transactions", () => {
+  it("saves a pending record before the broadcast", async () => {
+    const { transactions, onChange } = await start();
+    const { hash } = await transactions.add(entry(await signed()));
+    expect(transactions.list("local")).toEqual([
+      expect.objectContaining({
+        hash,
+        state: "pending",
+        summary: "ERC20.transfer",
+        resendable: false,
+      }),
+    ]);
+    expect(onChange).toHaveBeenCalled();
+  });
+
+  it("keeps tracking after a restart during submission, and never makes the first send", async () => {
+    const first = await start();
+    const { hash } = await first.transactions.add(entry(await signed()));
+    // The background stops before or during its send. The node may or may
+    // not have the bytes.
+
+    const { transactions } = await start();
+    time += 60_000;
+    await transactions.track();
+    expect(node.sent).toEqual([]);
+    expect(only(transactions)).toMatchObject({ state: "pending" });
+
+    // The send had reached the node, and the transaction committed.
+    node.receipts.set(hash, "return");
+    await transactions.track();
+    expect(only(transactions)).toMatchObject({ state: "succeeded" });
+  });
+
+  it("sends an excluded transaction again with backoff until it commits", async () => {
+    const { transactions } = await start();
+    const { hash } = await transactions.add(entry(await signed()));
+    node.statuses.set(hash, "retry");
+
+    // Each resend waits 2, 4, 8, then 15 s after the send before it.
+    const sendsAt: number[] = [];
+    const start0 = time;
+    for (let second = 0; second <= 45; second++) {
+      time = start0 + second * 1_000;
+      const before = node.sent.length;
+      await transactions.track();
+      if (node.sent.length > before) sendsAt.push(second);
+    }
+    expect(sendsAt).toEqual([2, 6, 14, 29, 44]);
+
+    node.receipts.set(hash, "return");
+    await transactions.track();
+    expect(only(transactions)).toMatchObject({ state: "succeeded" });
+    time += 60_000;
+    await transactions.track();
+    expect(node.sent).toHaveLength(5); // A final record is never sent again.
+  });
+
+  it("ends records whose network was reset or removed when tracking resumes", async () => {
+    const { transactions } = await start();
+    await transactions.add(entry(await signed()));
+    await transactions.add(entry(await signed(), "gone"));
+    // The network changed while the background was stopped.
+    selected = { id: "local", networkHash: "11111111111111111111111111111111" };
+    networkList = [selected];
+    await transactions.track();
+    expect(only(transactions)).toMatchObject({ state: "unknown" });
+    expect(transactions.list("gone")[0]).toMatchObject({ state: "unknown" });
+  });
+
+  it("checks the session just before a user resend", async () => {
+    const { transactions } = await start();
+    const { hash } = await transactions.add(entry(await signed()));
+    node.statuses.set(hash, "dropped");
+    await transactions.track();
+    let calls = 0;
+    // The session ends during the writes, after the first check passed.
+    await expect(
+      transactions.resend(hash, () => {
+        if (++calls > 1) throw new Error("locked");
+      }),
+    ).rejects.toThrow("locked");
+    expect(node.sent).toEqual([]);
+  });
+
+  it("never sends a record that ends while a check runs", async () => {
+    const { transactions } = await start();
+    const { hash } = await transactions.add(entry(await signed()));
+    node.statuses.set(hash, "retry");
+    time += 60_000;
+    // The site's submission removes the record while the check waits.
+    node.onStatus = () => void transactions.remove(hash);
+    await transactions.track();
+    expect(node.sent).toEqual([]);
+  });
+
+  it("marks a transaction expired only well past its expiry", async () => {
+    const { transactions } = await start();
+    const { hash } = await transactions.add(entry(await signed(20n)));
+    node.statuses.set(hash, "retry");
+    time += 60_000;
+
+    node.tip = 21n; // Past the expiry: no more sends, but no verdict yet.
+    await transactions.track();
+    expect(only(transactions)).toMatchObject({ state: "pending" });
+    expect(node.sent).toEqual([]);
+
+    node.tip = 21n + EXPIRY_MARGIN;
+    await transactions.track();
+    expect(only(transactions)).toMatchObject({
+      state: "expired",
+      note: expect.stringContaining("no record that it committed"),
+    });
+  });
+
+  it("waits for the receipt of a committed transaction, even past its expiry", async () => {
+    const { transactions } = await start();
+    const { hash } = await transactions.add(entry(await signed(20n)));
+    node.statuses.set(hash, "committed");
+    node.tip = 21n + EXPIRY_MARGIN - 1n;
+    await transactions.track();
+    expect(only(transactions)).toMatchObject({ state: "pending" });
+
+    node.receipts.set(hash, "abort");
+    await transactions.track();
+    expect(only(transactions)).toMatchObject({ state: "failed" });
+  });
+
+  it("gives up on a committed transaction whose receipt never comes", async () => {
+    const { transactions } = await start();
+    const { hash } = await transactions.add(entry(await signed(20n)));
+    node.statuses.set(hash, "committed");
+    node.tip = 21n + EXPIRY_MARGIN;
+    await transactions.track();
+    expect(only(transactions)).toMatchObject({
+      state: "unknown",
+      note: expect.stringContaining("committed"),
+    });
+  });
+
+  it("explains a dropped transaction, and sends it again only when the user asks", async () => {
+    const { transactions } = await start();
+    const { hash } = await transactions.add(entry(await signed()));
+    node.statuses.set(hash, "dropped");
+    time += 60_000;
+    await transactions.track();
+    expect(node.sent).toHaveLength(0);
+    expect(only(transactions)).toMatchObject({
+      state: "pending",
+      resendable: true,
+      note: expect.stringContaining("scheduler error 7"),
+    });
+
+    const assertCurrent = vi.fn();
+    await transactions.resend(hash, assertCurrent);
+    expect(assertCurrent).toHaveBeenCalled();
+    expect(node.sent).toEqual([hash]);
+    expect(only(transactions)).toMatchObject({ resendable: false, note: null });
+  });
+
+  it("does not resend when the session ends while it connects", async () => {
+    const { transactions } = await start();
+    const { hash } = await transactions.add(entry(await signed()));
+    node.statuses.set(hash, "dropped");
+    await transactions.track();
+    await expect(
+      transactions.resend(hash, () => {
+        throw new Error("locked");
+      }),
+    ).rejects.toThrow("locked");
+    expect(node.sent).toEqual([]);
+  });
+
+  it("refuses to resend a transaction that was not dropped, or is on another network", async () => {
+    const { transactions } = await start();
+    const { hash } = await transactions.add(entry(await signed()));
+    await expect(transactions.resend(hash)).rejects.toMatchObject({
+      code: "invalidInput",
+    });
+    node.statuses.set(hash, "dropped");
+    await transactions.track();
+    selected = { id: "other", networkHash: HASH };
+    await expect(transactions.resend(hash)).rejects.toThrow("network");
+  });
+
+  it("forgets bytes that never left the wallet", async () => {
+    const { transactions } = await start();
+    const { hash } = await transactions.add(entry(await signed()));
+    await transactions.sendFailed(hash, "notSubmitted");
+    expect(transactions.list("local")).toEqual([]);
+  });
+
+  it("keeps tracking a refused transaction, because the site may send it", async () => {
+    const { transactions } = await start();
+    const { hash } = await transactions.add(entry(await signed()));
+    await transactions.sendFailed(hash, "refused");
+    expect(only(transactions)).toMatchObject({
+      state: "pending",
+      note: expect.stringContaining("refused"),
+    });
+    node.receipts.set(hash, "return");
+    await transactions.track();
+    expect(only(transactions)).toMatchObject({ state: "succeeded" });
+  });
+
+  it("keeps the record of a transaction signed twice to the same bytes", async () => {
+    const { transactions } = await start();
+    const bytes = await signed();
+    const { hash } = await transactions.add(entry(bytes));
+    node.receipts.set(hash, "return");
+    await transactions.track();
+    await transactions.add(entry(bytes));
+    expect(transactions.list("local")).toEqual([
+      expect.objectContaining({ hash, state: "succeeded" }),
+    ]);
+  });
+
+  it("checks only the selected network, and ends records after a reset or removal", async () => {
+    const { transactions } = await start();
+    const { hash } = await transactions.add(entry(await signed()));
+    selected = { id: "local", networkHash: "11111111111111111111111111111111" };
+    networkList = [selected];
+    node.statuses.set(hash, "retry");
+    time += 60_000;
+    await transactions.track();
+    expect(node.sent).toHaveLength(0);
+
+    await transactions.endNetwork();
+    expect(only(transactions)).toMatchObject({
+      state: "unknown",
+      note: expect.stringContaining("reset"),
+    });
+
+    const { hash: other } = await transactions.add(
+      entry(await signed(), "removed"),
+    );
+    await transactions.endNetwork();
+    expect(transactions.list("removed")[0]).toMatchObject({
+      hash: other,
+      state: "unknown",
+    });
+  });
+
+  it("stops tracking when the user asks", async () => {
+    const { transactions } = await start();
+    await transactions.add(entry(await signed()));
+    await transactions.stop(only(transactions)!.hash);
+    expect(only(transactions)).toMatchObject({
+      state: "unknown",
+      note: expect.stringContaining("stopped"),
+    });
+  });
+
+  it("keeps one alarm while transactions wait, and clears it after", async () => {
+    const { transactions } = await start();
+    const { hash } = await transactions.add(entry(await signed()));
+    await transactions.track();
+    await vi.waitFor(async () =>
+      expect(await fakeBrowser.alarms.get(TRANSACTIONS_ALARM)).toBeDefined(),
+    );
+    const alarm = await fakeBrowser.alarms.get(TRANSACTIONS_ALARM);
+    await transactions.track();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    // Not created again, so its period does not restart.
+    expect(await fakeBrowser.alarms.get(TRANSACTIONS_ALARM)).toEqual(alarm);
+
+    node.receipts.set(hash, "return");
+    await transactions.track();
+    await vi.waitFor(async () =>
+      expect(await fakeBrowser.alarms.get(TRANSACTIONS_ALARM)).toBeUndefined(),
+    );
+  });
+
+  it("does not keep the background awake for other networks", async () => {
+    const { transactions, schedule } = await start();
+    networkList = [selected, { id: "elsewhere", networkHash: HASH }];
+    await transactions.add(entry(await signed(), "elsewhere"));
+    await transactions.track();
+    await vi.waitFor(async () =>
+      expect(await fakeBrowser.alarms.get(TRANSACTIONS_ALARM)).toBeDefined(),
+    );
+    expect(schedule).not.toHaveBeenCalled();
+  });
+
+  it("limits pending records per network and in size", async () => {
+    const { transactions } = await start();
+    for (let i = 0; i < MAX_PENDING; i++)
+      await transactions.add(entry(await signed()));
+    await expect(transactions.add(entry(await signed()))).rejects.toMatchObject(
+      {
+        code: "forbidden",
+      },
+    );
+    // Another network still has room.
+    await transactions.add(entry(await signed(), "other"));
+    expect(() => transactions.assertRoom("third", MAX_PENDING_CHARS)).toThrow(
+      "too large",
+    );
+  });
+
+  it("keeps the newest finished records, and clears them on request", async () => {
+    const { transactions } = await start();
+    for (let round = 0; round < 8; round++) {
+      for (let i = 0; i < MAX_PENDING; i++) {
+        time += 1;
+        node.receipts.set(
+          (await transactions.add(entry(await signed()))).hash,
+          "return",
+        );
+      }
+      await transactions.track();
+    }
+    expect(transactions.list("local")).toHaveLength(MAX_FINISHED);
+
+    const { hash: waiting } = await transactions.add(entry(await signed()));
+    await transactions.clearFinished("local");
+    expect(transactions.list("local").map((record) => record.hash)).toEqual([
+      waiting,
+    ]);
+  });
+});

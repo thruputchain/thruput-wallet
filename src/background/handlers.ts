@@ -7,6 +7,7 @@ import type { ProviderModule } from "./provider";
 import type { Handlers } from "./router";
 import type { SessionModule } from "./session";
 import type { SettingsModule } from "./settings";
+import type { TransactionsModule } from "./transactions";
 
 export interface HandlerDeps {
   accounts: AccountsModule;
@@ -15,6 +16,7 @@ export interface HandlerDeps {
   provider: ProviderModule;
   session: SessionModule;
   settings: SettingsModule;
+  transactions: TransactionsModule;
 }
 
 /** The background side of every UI operation. */
@@ -25,6 +27,7 @@ export function createHandlers({
   provider,
   session,
   settings,
+  transactions,
 }: HandlerDeps): Handlers {
   const state = (): WalletState => ({
     hasVault: accounts.hasVault(),
@@ -96,5 +99,23 @@ export function createHandlers({
     listConnections: async () =>
       provider.list().map(({ origin, accounts }) => ({ origin, accounts })),
     revokeConnection: andState(({ origin }) => provider.revoke(origin)),
+    listTransactions: async () => transactions.list(networks.selected().id),
+    resendTransaction: async ({ hash }) => {
+      // A broadcast needs an unlocked session, as approvals do. A lock while
+      // the wallet connects stops it.
+      if (!session.isUnlocked())
+        throw new WalletError("locked", "Unlock the wallet first");
+      const started = session.epoch();
+      await transactions.resend(hash, () => session.assertEpoch(started));
+      return null;
+    },
+    stopTransaction: async ({ hash }) => {
+      await transactions.stop(hash);
+      return null;
+    },
+    clearTransactions: async () => {
+      await transactions.clearFinished(networks.selected().id);
+      return null;
+    },
   };
 }

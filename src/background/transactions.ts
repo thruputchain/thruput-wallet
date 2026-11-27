@@ -1,0 +1,479 @@
+import {
+  assertTransactionSuccess,
+  hashFromBase58,
+  hashSignedTransaction,
+  isThruputError,
+  sendTransaction,
+  toBase58,
+  type CoreThruputClient,
+  type TransactionReceipt,
+} from "@thruputchain/client";
+import { parseSignedTransactionHex } from "@thruputchain/client/provider";
+import { browser } from "wxt/browser";
+import { WalletError } from "@/shared/errors";
+import type { TransactionState, WalletTransaction } from "@/shared/messages";
+import type { NetworksModule } from "./networks";
+import type { Store } from "./store";
+
+export const TRANSACTIONS_ALARM = "transactions";
+/** At most this many transactions wait for an outcome on each network. */
+export const MAX_PENDING = 16;
+/**
+ * The signed bytes of pending transactions take at most this many hex
+ * characters in all, so that records stay well inside the storage quota.
+ */
+export const MAX_PENDING_CHARS = 4 * 1024 * 1024;
+/** The newest finished records that the wallet keeps on each network. */
+export const MAX_FINISHED = 100;
+/**
+ * Blocks past the expiry before the wallet decides that a transaction did
+ * not commit. The node's receipt index can lag behind its chain tip.
+ */
+export const EXPIRY_MARGIN = 20n;
+/** How often the background checks pending transactions while it runs. */
+const CHECK_INTERVAL_MS = 3_000;
+/** Seconds to wait before each resend: 2, 4, 8, then every 15. */
+const BACKOFF_S = [2, 4, 8, 15];
+
+/**
+ * A transaction that a site or the wallet broadcast. It is saved before the
+ * broadcast, so that the wallet never loses track of signed bytes that may
+ * be on the network.
+ */
+interface TransactionRecord {
+  hash: string;
+  networkId: string;
+  networkHash: string;
+  account: string;
+  origin: string;
+  summary: string;
+  /** The signed bytes as hex, kept until the record is final. */
+  signedTransaction: string | null;
+  /** The last block that can include the transaction, a decimal string. */
+  expiryHeight: string;
+  createdAt: number;
+  state: TransactionState;
+  note: string | null;
+  /** Resends so far, for the backoff. */
+  resends: number;
+  /** When the wallet may send the bytes again, in milliseconds. */
+  nextSendAt: number;
+  /** Whether the last status was `dropped`. Only the user resends those. */
+  dropped: boolean;
+}
+
+export interface NewTransaction {
+  networkId: string;
+  networkHash: string;
+  account: string;
+  origin: string;
+  summary: string;
+  signedTransaction: string;
+}
+
+export interface TransactionsOptions {
+  store: Store;
+  networks: NetworksModule;
+  /** Called when a record appears, ends, or changes its note. */
+  onChange?: () => void;
+  now?: () => number;
+  /** Schedule the next check. Tests replace this. */
+  schedule?: (check: () => void, ms: number) => void;
+}
+
+const NOTES = {
+  dropped: (source: string, code: number) =>
+    `The network dropped this transaction (${source} error ${code}). If the account's free balance does not cover the compute limit, add funds, then send it again.`,
+  expired: "The transaction expired. The node has no record that it committed.",
+  refused: "The network refused this transaction when the wallet sent it.",
+  committed:
+    "The node reports that the transaction committed, but it has no receipt for it.",
+  reset: "The network was reset or removed, so the wallet cannot know.",
+  stopped: "You stopped tracking this transaction.",
+};
+
+/**
+ * Transaction records. This module owns the `transactions` key in
+ * `storage.local`.
+ *
+ * The wallet checks each pending record on the selected network until it is
+ * final. It sends bytes again only when the node reports `retry`: the node
+ * has them, but a block excluded them and it will not include them by
+ * itself. A transaction commits at most once, so this cannot run it twice.
+ * The wallet never makes a first broadcast here, and never signs a
+ * replacement.
+ */
+export function createTransactions({
+  store,
+  networks,
+  onChange = () => {},
+  now = Date.now,
+  schedule = (check, ms) => void setTimeout(check, ms),
+}: TransactionsOptions) {
+  const item = store.item<TransactionRecord[]>("local", "transactions", []);
+  let checking: Promise<void> | null = null;
+  let scheduled = false;
+
+  const pending = (networkId?: string) =>
+    item
+      .get()
+      .filter(
+        (record) =>
+          record.state === "pending" &&
+          (networkId === undefined || record.networkId === networkId),
+      );
+
+  /** Keep every pending record and the newest finished ones per network. */
+  function prune(records: TransactionRecord[]): TransactionRecord[] {
+    const kept = new Map<string, number>();
+    return records
+      .slice()
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .filter((record) => {
+        if (record.state === "pending") return true;
+        const count = kept.get(record.networkId) ?? 0;
+        kept.set(record.networkId, count + 1);
+        return count < MAX_FINISHED;
+      });
+  }
+
+  /** Change a pending record in the store queue, from its latest value. */
+  async function patch(
+    hash: string,
+    change: (record: TransactionRecord) => Partial<TransactionRecord>,
+    notify = true,
+  ) {
+    await item.update((draft) =>
+      prune(
+        draft.map((record) =>
+          record.hash === hash && record.state === "pending"
+            ? { ...record, ...change(record) }
+            : record,
+        ),
+      ),
+    );
+    if (notify) onChange();
+  }
+
+  /** End a record. A final record does not keep its signed bytes. */
+  const finish = (hash: string, state: TransactionState, note: string | null) =>
+    patch(hash, () => ({
+      state,
+      note,
+      signedTransaction: null,
+      dropped: false,
+    }));
+
+  /**
+   * Send a pending record's bytes again. It reads the record when it runs,
+   * so a record that ended or was removed meanwhile is never sent.
+   */
+  async function resendBytes(
+    client: CoreThruputClient,
+    hash: string,
+    beforeSend: () => void = () => {},
+  ) {
+    let bytes: string | null = null;
+    await patch(
+      hash,
+      (record) => {
+        bytes = record.signedTransaction;
+        return {
+          resends: record.resends + 1,
+          // The wait before the next resend, after this one.
+          nextSendAt: now() + backoff(record.resends + 2),
+        };
+      },
+      false,
+    );
+    if (bytes === null) return;
+    beforeSend();
+    // A failed resend changes nothing: the next check reads the status again.
+    await sendTransaction(client, parseSignedTransactionHex(bytes)).catch(
+      () => undefined,
+    );
+  }
+
+  /** Check one pending record, and move it on if it can. */
+  async function checkRecord(
+    client: CoreThruputClient,
+    tip: bigint,
+    record: TransactionRecord,
+  ) {
+    const transactionHash = hashFromBase58(record.hash);
+    const receipt = await client.getTransactionReceipt({ transactionHash });
+    if (receipt) return finish(record.hash, outcomeOf(receipt), null);
+    const status = await client.getTransactionStatus({ transactionHash });
+    const kind = "status" in status ? status.status : "other";
+    // A committed transaction gets a receipt soon. Wait for it, but not
+    // forever.
+    if (kind === "committed") {
+      if (tip > BigInt(record.expiryHeight) + EXPIRY_MARGIN)
+        return finish(record.hash, "unknown", NOTES.committed);
+      return;
+    }
+    if (tip > BigInt(record.expiryHeight) + EXPIRY_MARGIN)
+      return finish(record.hash, "expired", NOTES.expired);
+    if (tip > BigInt(record.expiryHeight)) return; // No more sends.
+    if (kind === "dropped" && "error" in status) {
+      const note = NOTES.dropped(
+        String(status.error.source),
+        status.error.code,
+      );
+      if (!record.dropped || record.note !== note)
+        await patch(record.hash, () => ({ dropped: true, note }));
+      return;
+    }
+    if (record.dropped)
+      await patch(record.hash, () => ({ dropped: false, note: null }));
+    if (kind === "retry" && now() >= record.nextSendAt)
+      await resendBytes(client, record.hash);
+  }
+
+  /**
+   * End pending records whose network was removed, or reset to a new
+   * identity. The wallet cannot learn their outcome. Every check runs this,
+   * so an interrupted cleanup finishes later.
+   */
+  async function endStale() {
+    const networkList = networks.list();
+    const stale = pending().filter((record) => {
+      const network = networkList.find(
+        (entry) => entry.id === record.networkId,
+      );
+      return (
+        !network ||
+        (network.networkHash !== null &&
+          network.networkHash !== record.networkHash)
+      );
+    });
+    for (const record of stale)
+      await finish(record.hash, "unknown", NOTES.reset);
+  }
+
+  /** Check every pending record on the selected network once. */
+  async function checkAll() {
+    await endStale();
+    const network = networks.selected();
+    const records = pending(network.id).filter(
+      (record) => record.networkHash === network.networkHash,
+    );
+    if (records.length === 0) return;
+    let client: CoreThruputClient;
+    let tip: bigint;
+    try {
+      client = await networks.client();
+      const current = networks.selected();
+      if (
+        current.id !== network.id ||
+        current.networkHash !== network.networkHash
+      )
+        return;
+      tip = (await client.getChainTip()).blockHeight;
+    } catch {
+      return; // The network is unreachable or changed. Try again later.
+    }
+    for (const record of records) {
+      // A failed check leaves the record as it is, for the next check.
+      await checkRecord(client, tip, record).catch(() => undefined);
+    }
+  }
+
+  /** Check now, then keep checking while anything is pending. */
+  function track(): Promise<void> {
+    checking ??= checkAll().finally(() => {
+      checking = null;
+      keepTracking().catch((error: unknown) =>
+        console.error("Could not schedule transaction checks", error),
+      );
+    });
+    return checking;
+  }
+
+  async function keepTracking() {
+    if (pending().length === 0) {
+      await browser.alarms.clear(TRANSACTIONS_ALARM);
+      return;
+    }
+    // The alarm wakes a stopped background. Creating it again would restart
+    // its period, so create it only when it is missing.
+    if (!(await browser.alarms.get(TRANSACTIONS_ALARM)))
+      await browser.alarms.create(TRANSACTIONS_ALARM, { periodInMinutes: 0.5 });
+    // While the background runs, check the selected network more often. Only
+    // then: a timer keeps the background awake.
+    if (scheduled || pending(networks.selected().id).length === 0) return;
+    scheduled = true;
+    schedule(() => {
+      scheduled = false;
+      void track();
+    }, CHECK_INTERVAL_MS);
+  }
+
+  /** Throw unless a network can take one more pending record of this size. */
+  function assertRoom(networkId: string, chars: number) {
+    if (pending(networkId).length >= MAX_PENDING)
+      throw new WalletError(
+        "forbidden",
+        "Too many transactions wait for an outcome on this network",
+      );
+    const used = pending().reduce(
+      (sum, record) => sum + (record.signedTransaction?.length ?? 0),
+      0,
+    );
+    if (used + chars > MAX_PENDING_CHARS)
+      throw new WalletError(
+        "forbidden",
+        "The transactions that wait for an outcome are too large",
+      );
+  }
+
+  return {
+    /**
+     * Throw unless the wallet can save one more record. Call it before work
+     * that cannot be undone, such as using an approval.
+     */
+    assertRoom,
+
+    /**
+     * Save a record before the broadcast. The caller sends the bytes; checks
+     * never make the first send.
+     */
+    async add(
+      entry: NewTransaction,
+    ): Promise<{ hash: string; created: boolean }> {
+      const signed = parseSignedTransactionHex(entry.signedTransaction);
+      const hash = toBase58(hashSignedTransaction(signed));
+      const record: TransactionRecord = {
+        ...entry,
+        hash,
+        expiryHeight: signed.tx.uniquifier.block_expiry_height.toString(),
+        createdAt: now(),
+        state: "pending",
+        note: null,
+        resends: 0,
+        nextSendAt: now() + backoff(1),
+        dropped: false,
+      };
+      let created = false;
+      await item.update((draft) => {
+        // The same transaction signed twice has the same bytes. Keep its
+        // record: an earlier submission may have sent them.
+        if (draft.some((existing) => existing.hash === hash)) return draft;
+        assertRoom(entry.networkId, entry.signedTransaction.length);
+        created = true;
+        return prune([...draft, record]);
+      });
+      if (created) onChange();
+      return { hash, created };
+    },
+
+    track,
+
+    /** Record that the first send failed, from what the SDK knows. */
+    async sendFailed(hash: string, outcome: "notSubmitted" | "refused") {
+      if (outcome === "notSubmitted") {
+        // The bytes never left the wallet, and the caller said so.
+        await item.update((draft) =>
+          draft.filter(
+            (record) => record.hash !== hash || record.state !== "pending",
+          ),
+        );
+        onChange();
+      }
+      // The site holds the bytes and may send them itself, so a refused
+      // record stays until it has a receipt or expires.
+      else await patch(hash, () => ({ note: NOTES.refused }));
+    },
+
+    /** Remove a pending record that was never sent. */
+    async remove(hash: string) {
+      await item.update((draft) =>
+        draft.filter(
+          (record) => record.hash !== hash || record.state !== "pending",
+        ),
+      );
+      onChange();
+    },
+
+    /** Records on a network, newest first. */
+    list(networkId: string): WalletTransaction[] {
+      return item
+        .get()
+        .filter((record) => record.networkId === networkId)
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .map((record) => ({
+          hash: record.hash,
+          networkId: record.networkId,
+          account: record.account,
+          origin: record.origin,
+          summary: record.summary,
+          state: record.state,
+          note: record.note,
+          resendable: record.state === "pending" && record.dropped,
+          createdAt: record.createdAt,
+        }));
+    },
+
+    /** Send a dropped transaction's bytes again, after the user adds funds. */
+    async resend(hash: string, assertCurrent: () => void = () => {}) {
+      const record = pending().find((entry) => entry.hash === hash);
+      if (!record?.dropped)
+        throw new WalletError(
+          "invalidInput",
+          "This transaction cannot be sent again",
+        );
+      const network = networks.selected();
+      if (
+        record.networkId !== network.id ||
+        record.networkHash !== network.networkHash
+      )
+        throw new WalletError(
+          "invalidInput",
+          "Switch to the transaction's network first",
+        );
+      const client = await networks.client();
+      assertCurrent();
+      await patch(hash, () => ({ dropped: false, note: null, resends: 0 }));
+      // Check again just before the send: a lock can come during the writes.
+      await resendBytes(client, hash, assertCurrent);
+      void track();
+    },
+
+    /** Stop tracking a pending transaction. Its outcome stays unknown. */
+    stop: (hash: string) => finish(hash, "unknown", NOTES.stopped),
+
+    /** Remove finished records on a network. */
+    async clearFinished(networkId: string) {
+      await item.update((draft) =>
+        draft.filter(
+          (record) =>
+            record.networkId !== networkId || record.state === "pending",
+        ),
+      );
+      onChange();
+    },
+
+    /** After a network reset or removal, end the records on the old network. */
+    endNetwork: () => endStale(),
+
+    handleAlarm(name: string) {
+      if (name === TRANSACTIONS_ALARM) void track();
+    },
+  };
+}
+
+export type TransactionsModule = ReturnType<typeof createTransactions>;
+
+/** A receipt's final state. A value this client does not know is `unknown`. */
+function outcomeOf(receipt: TransactionReceipt): TransactionState {
+  try {
+    assertTransactionSuccess(receipt);
+    return "succeeded";
+  } catch (error) {
+    return isThruputError(error, "transactionFailed") ? "failed" : "unknown";
+  }
+}
+
+function backoff(resends: number): number {
+  return BACKOFF_S[Math.min(resends, BACKOFF_S.length) - 1]! * 1_000;
+}
