@@ -3,10 +3,12 @@ import {
   createThruputClient,
   gasAmount,
   localnet,
+  toHex0x,
 } from "@thruputchain/client";
-import { ERC20 } from "@thruputchain/client/contracts";
+import { DefaultWallet, ERC20 } from "@thruputchain/client/contracts";
+import { serializeTransaction } from "@thruputchain/client/transaction";
 import type { SignTransactionResult } from "@thruputchain/client/provider";
-import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
+import { NATIVE_TOKEN_ADDRESS, XdrWriter } from "@thruputchain/protocol";
 import {
   useBalance,
   useWallet,
@@ -80,6 +82,53 @@ function App() {
       return "signed";
     });
 
+  /**
+   * Sign a wallet call that mints one auth token for the native token
+   * contract. The wallet must warn about it. The test never submits it.
+   */
+  const signGrant = () =>
+    run(async () => {
+      if (!walletClient || !wallet.provider || !wallet.address)
+        throw new Error("Not connected");
+      const prepared = await walletClient.prepareExecution({
+        invocation: selfTransfer(wallet.address),
+        gasLimit: gasAmount(1_000_000n),
+      });
+      const grant = new XdrWriter();
+      grant.writeFixedOpaque(NATIVE_TOKEN_ADDRESS, 32);
+      grant.writeVarOpaque(new Uint8Array([1, 2, 3]), 256);
+      grant.writeUint32(0n);
+      const transfer = selfTransfer(wallet.address);
+      const transaction = {
+        ...prepared,
+        invocation: DefaultWallet.v0_1.execute.invocation(
+          addressFromBase58(wallet.address),
+          gasAmount(1_000_000n),
+          {
+            mints: [grant.finish()],
+            calls: [
+              {
+                target: transfer.invoked_address,
+                entrypoint: transfer.entrypoint,
+                gas_limit: transfer.gas_limit,
+                calldata: transfer.calldata,
+                tokens: [{ case: "Minted", value: [0n] }],
+              },
+            ],
+          },
+        ),
+      };
+      await wallet.provider.request({
+        method: "signTransaction",
+        params: {
+          account: wallet.address,
+          networkHash: wallet.networkHash,
+          transaction: toHex0x(serializeTransaction(transaction)),
+        },
+      });
+      return "signed";
+    });
+
   const submit = () =>
     run(async () => {
       if (!wallet.provider || !wallet.address || !signed)
@@ -121,6 +170,9 @@ function App() {
       </button>
       <button type="button" onClick={submit}>
         Submit
+      </button>
+      <button type="button" onClick={signGrant}>
+        Sign grant
       </button>
     </main>
   );

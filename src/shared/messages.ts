@@ -173,6 +173,14 @@ export interface TransactionPreview {
   deployment: { codeHash: string; funding: string } | null;
   /** Hashes of contract code that the transaction attaches, base58. */
   attachedCode: string[];
+  /**
+   * Authority that the wallet grants in the account's name, as auth tokens
+   * that it mints for the calls. Each consumer can use its grant once, in
+   * this transaction.
+   */
+  grants: GrantPreview[];
+  /** Grants over the preview's limit, which it does not show. */
+  omittedGrants: number;
   /** Some values were cut to fit the preview's size limit. */
   truncated: boolean;
 }
@@ -195,6 +203,23 @@ export interface CallPreview {
   raw: { selector: string; calldata: string } | null;
   /** The call's gas limit, a decimal string. */
   computeLimit: string;
+  /** The auth tokens that the wallet passes to this call, such as "Grant 1". */
+  tokens: string[];
+}
+
+/** An auth token that the wallet mints in the account's name. */
+export interface GrantPreview {
+  /**
+   * The contract that may use the grant, as a Z StrKey. Null when the wallet
+   * cannot read the grant; `payload` then holds its raw bytes.
+   */
+  consumer: string | null;
+  /** A known name for the consumer. */
+  consumerName: string | null;
+  /** What the grant allows, as the consumer reads it: raw data, as hex. */
+  payload: string;
+  /** Grants that the consumer passes on when it uses this one. */
+  children: GrantPreview[];
 }
 
 /** A site connected on the selected network. */

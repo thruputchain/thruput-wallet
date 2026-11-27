@@ -1,5 +1,7 @@
 import {
   addressToStrkey,
+  bytesEqual,
+  createInvocation,
   deriveEntrypointID,
   formatUnits,
   hashContract,
@@ -22,13 +24,27 @@ import {
   type ContractTypeDef,
 } from "@thruputchain/client/contract";
 import {
-  DefaultWalletSpec,
+  DefaultWallet,
   ERC20Metadata,
   ERC20Spec,
 } from "@thruputchain/client/contracts";
 import { MAX_DEFAULT_WALLET_CALLS } from "@thruputchain/client/provider";
-import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
-import type { CallPreview, TransactionPreview } from "@/shared/messages";
+import {
+  calldata,
+  contractEntrypointID,
+  gasAmount,
+  NATIVE_TOKEN_ADDRESS,
+} from "@thruputchain/protocol";
+import type {
+  CallPreview,
+  GrantPreview,
+  TransactionPreview,
+} from "@/shared/messages";
+import {
+  decodeAuthTokenNode,
+  MAX_PAYLOAD_BYTES,
+  type AuthTokenNode,
+} from "./auth-tokens";
 import type { AccountsModule } from "./accounts";
 import type { NetworksModule } from "./networks";
 import {
@@ -43,6 +59,10 @@ import {
 const PREVIEW_TIMEOUT_MS = 5_000;
 /** At most this many arguments show for one call. */
 const MAX_ARGUMENTS = 32;
+/** At most this many grant nodes show, over every tree. */
+const MAX_GRANTS = 32;
+/** A full grant payload as hex, with its `0x`. */
+const PAYLOAD_CHARS = 2 + 2 * MAX_PAYLOAD_BYTES;
 /** At most this many attached code hashes show. */
 const MAX_ATTACHED = 8;
 /** Contracts and tokens that the background remembers, per kind. */
@@ -127,6 +147,8 @@ const UNREADABLE: TransactionPreview = {
   omitted: 0,
   deployment: null,
   attachedCode: [],
+  grants: [],
+  omittedGrants: 0,
   truncated: false,
 };
 
@@ -299,6 +321,7 @@ export function createPreviews({
         arguments: [],
         raw: null,
         computeLimit: call.gas_limit.toString(),
+        tokens: [],
       };
       let decoded: ReturnType<NonNullable<Contract["decode"]>> = null;
       try {
@@ -347,14 +370,47 @@ export function createPreviews({
     const root = transaction.invocation;
     const rootContract = await read(root.invoked_address, "root");
     const unwrapped = rootContract.wallet ? walletRequests(root) : null;
-    const calls = unwrapped?.calls ?? [root];
+    const calls = unwrapped?.calls ?? [{ invocation: root, tokens: [] }];
     const shown = calls.slice(0, MAX_DEFAULT_WALLET_CALLS);
     const attached = transaction.contracts_to_deploy;
     if (attached.length > MAX_ATTACHED) limits.cut();
     const previews = await Promise.all(
-      shown.map((call) => describeCall(call, unwrapped ? "nested" : "root")),
+      shown.map(async ({ invocation, tokens }) => ({
+        ...(await describeCall(invocation, unwrapped ? "nested" : "root")),
+        tokens,
+      })),
     );
+    // At most MAX_GRANTS grant nodes show, counted over every tree, so a
+    // large transaction cannot freeze the window.
+    let shownGrants = 0;
+    let omittedGrants = 0;
+    const grant = (mint: Mint): GrantPreview | null => {
+      if (shownGrants >= MAX_GRANTS) {
+        omittedGrants += mint instanceof Uint8Array ? 1 : countNodes(mint);
+        return null;
+      }
+      shownGrants++;
+      if (mint instanceof Uint8Array)
+        return {
+          consumer: null,
+          consumerName: null,
+          payload: formatBytes(mint, limits),
+          children: [],
+        };
+      return {
+        consumer: addressToStrkey(mint.consumer as ContractAddress),
+        consumerName: label(mint.consumer as ContractAddress) ?? null,
+        payload: formatBytes(mint.payload, limits, PAYLOAD_CHARS),
+        children: mint.children.map(grant).filter((child) => child !== null),
+      };
+    };
+    const grants = (unwrapped?.mints ?? [])
+      .map(grant)
+      .filter((entry) => entry !== null);
+    if (omittedGrants > 0) limits.cut();
     return {
+      grants,
+      omittedGrants,
       action: unwrapped?.action ?? "unknown",
       calls: previews,
       omitted: calls.length - shown.length,
@@ -382,36 +438,90 @@ export type PreviewsModule = ReturnType<typeof createPreviews>;
 export function summaryOf(preview: TransactionPreview): string {
   if (preview.action === "deploy") return "Deploy a contract";
   const total = preview.calls.length + preview.omitted;
-  if (total > 1) return `${total} calls`;
-  return preview.calls[0]?.method ?? "Transaction";
+  const text =
+    total > 1 ? `${total} calls` : (preview.calls[0]?.method ?? "Transaction");
+  return preview.grants.length > 0 ? `${text} · grants authority` : text;
 }
 
-const decodeWallet = createContractCallDecoder(DefaultWalletSpec);
+/** The nodes in a grant tree. */
+function countNodes(node: AuthTokenNode): number {
+  return 1 + node.children.reduce((sum, child) => sum + countNodes(child), 0);
+}
+
+/** A call inside a DefaultWallet root, and the auth tokens it gets. */
+interface WalletCall {
+  invocation: Invocation;
+  tokens: string[];
+}
+
+type TokenRef =
+  DefaultWallet.v0_1.ExecuteArgs["calls"][number]["tokens"][number];
+
+/** A token reference in words, such as "Grant 1". */
+function tokenLabel(ref: TokenRef): string {
+  return ref.case === "Minted"
+    ? `Grant ${ref.value[0] + 1n}`
+    : `Token ${ref.value.index + 1n} from call ${ref.value.call + 1n}`;
+}
+
+/** A mint: its decoded node, or its raw bytes if the wallet cannot read it. */
+export type Mint = AuthTokenNode | Uint8Array;
 
 /**
  * The calls inside a DefaultWallet root, or null if the wallet cannot read
- * it. The SDK refuses roots that mint or forward auth tokens.
+ * it. The SDK's `decodeDefaultWalletRequests` refuses an `execute` that
+ * mints or forwards auth tokens, so `execute` is decoded with the wallet's
+ * binding here, to show those tokens too. GH-758 asks the SDK to describe
+ * them, so that this mapping can go.
  */
-function walletRequests(root: Invocation) {
+function walletRequests(root: Invocation): {
+  action: "execute" | "deploy";
+  calls: WalletCall[];
+  deployment: TransactionPreview["deployment"];
+  mints: Mint[];
+} | null {
   try {
-    const requests = decodeDefaultWalletRequests(root);
-    if (!requests) return null;
-    if (requests.wrapper === "DefaultWallet.execute")
+    const execute = DefaultWallet.v0_1.execute;
+    if (bytesEqual(root.entrypoint, execute.entrypoint)) {
+      const { mints, calls } = execute.decodeArgs(root.calldata);
       return {
-        action: "execute" as const,
-        calls: requests.requestedCalls,
+        action: "execute",
+        calls: calls.map((call) => ({
+          invocation: createInvocation({
+            invoked_address: call.target,
+            entrypoint: contractEntrypointID(call.entrypoint),
+            gas_limit: gasAmount(call.gas_limit),
+            calldata: calldata(call.calldata),
+          }),
+          tokens: call.tokens.map(tokenLabel),
+        })),
         deployment: null,
+        // A grant that the wallet cannot read still shows, with its bytes.
+        mints: mints.map((bytes) => {
+          try {
+            return decodeAuthTokenNode(bytes);
+          } catch {
+            return bytes;
+          }
+        }),
       };
-    const { contract_hash: codeHash, amount } = decodeWallet(root)?.args ?? {};
-    if (!(codeHash instanceof Uint8Array) || typeof amount !== "bigint")
-      return null;
+    }
+    const requests = decodeDefaultWalletRequests(root);
+    if (requests?.wrapper !== "DefaultWallet.deploy") return null;
+    const { contractHash, amount } = DefaultWallet.v0_1.deploy.decodeArgs(
+      root.calldata,
+    );
     return {
-      action: "deploy" as const,
-      calls: requests.requestedCalls,
+      action: "deploy",
+      calls: requests.requestedCalls.map((invocation) => ({
+        invocation,
+        tokens: [],
+      })),
       deployment: {
-        codeHash: toBase58(codeHash),
+        codeHash: toBase58(contractHash),
         funding: `${formatUnits(amount, NATIVE_DECIMALS)} ${NATIVE_SYMBOL}`,
       },
+      mints: [],
     };
   } catch {
     return null;

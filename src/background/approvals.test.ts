@@ -178,6 +178,8 @@ describe("approvals", () => {
         omitted: 0,
         deployment: null,
         attachedCode: [],
+        grants: [],
+        omittedGrants: 0,
         truncated: false,
       },
     };

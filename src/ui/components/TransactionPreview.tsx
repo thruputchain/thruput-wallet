@@ -1,5 +1,6 @@
 import type {
   CallPreview,
+  GrantPreview,
   TransactionPreview as Preview,
 } from "@/shared/messages";
 import { formatCount, shorten } from "../format";
@@ -16,7 +17,15 @@ const SOURCES: Record<CallPreview["source"], string> = {
  * Decoding shows the request; it does not prove what a contract does.
  */
 export function TransactionPreview({ preview }: { preview: Preview }) {
-  const { action, calls, omitted, deployment, attachedCode } = preview;
+  const {
+    action,
+    calls,
+    omitted,
+    deployment,
+    attachedCode,
+    grants,
+    omittedGrants,
+  } = preview;
   return (
     <section aria-label="What this transaction does" className="grid gap-3">
       {action === "deploy" && deployment && (
@@ -39,6 +48,28 @@ export function TransactionPreview({ preview }: { preview: Preview }) {
           The wallet cannot read this transaction. Sign it only if you trust
           this site.
         </Notice>
+      )}
+      {grants.length > 0 && (
+        <>
+          <Notice tone="warning">
+            This transaction grants authority in your account&apos;s name to the
+            contracts below, and to the contracts they pass grants on to. Each
+            can use its grant once, in this transaction, for what the
+            grant&apos;s data allows, such as moving your tokens. Sign only if
+            you trust this site.
+          </Notice>
+          <ol className="grid gap-2" aria-label="Grants">
+            {grants.map((grant, index) => (
+              <Grant key={index} grant={grant} label={`Grant ${index + 1}`} />
+            ))}
+          </ol>
+          {omittedGrants > 0 && (
+            <p className="text-sm/5 text-muted-foreground">
+              {omittedGrants} more {omittedGrants === 1 ? "grant" : "grants"}{" "}
+              not shown.
+            </p>
+          )}
+        </>
       )}
       {calls.length > 0 && (
         <ol className="grid gap-2" aria-label="Calls">
@@ -113,6 +144,12 @@ function Call({ call }: { call: CallPreview }) {
           ))}
         </dl>
       )}
+      {call.tokens.length > 0 && (
+        <p className="text-xs/4 text-foreground">
+          Gets {call.tokens.join(", ")}. A token from an earlier call can carry
+          a grant above.
+        </p>
+      )}
       {call.raw && (
         <dl className="grid gap-1 font-mono text-xs/4 break-all">
           <dt className="font-sans text-muted-foreground">Selector</dt>
@@ -120,6 +157,39 @@ function Call({ call }: { call: CallPreview }) {
           <dt className="font-sans text-muted-foreground">Calldata</dt>
           <dd className="text-foreground">{call.raw.calldata}</dd>
         </dl>
+      )}
+    </li>
+  );
+}
+
+function Grant({ grant, label }: { grant: GrantPreview; label: string }) {
+  return (
+    <li className="grid gap-1 rounded-lg bg-surface p-3 text-sm/5">
+      <p className="font-medium text-foreground">{label}</p>
+      {grant.consumer === null ? (
+        <p className="text-xs/4 text-warning">
+          The wallet cannot read this grant. Its raw data is below.
+        </p>
+      ) : (
+        <>
+          <p className="text-xs/4 text-muted-foreground">
+            For contract{grant.consumerName && ` · ${grant.consumerName}`}
+          </p>
+          <p className="font-mono text-xs/4 break-all text-foreground">
+            {grant.consumer}
+          </p>
+        </>
+      )}
+      <p className="text-xs/4 text-muted-foreground">Data</p>
+      <p className="font-mono text-xs/4 break-all text-foreground">
+        {grant.payload}
+      </p>
+      {grant.children.length > 0 && (
+        <ol className="grid gap-2 pl-3" aria-label={`${label} passes on`}>
+          {grant.children.map((child, index) => (
+            <Grant key={index} grant={child} label={`${label}.${index + 1}`} />
+          ))}
+        </ol>
       )}
     </li>
   );
