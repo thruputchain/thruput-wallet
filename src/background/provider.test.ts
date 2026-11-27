@@ -8,8 +8,7 @@ import {
   gasAmount,
   hashFromBase58,
   hashSignedTransaction,
-  JsonRpcError,
-  NativeRpcError,
+  ThruputError,
   networkHash,
   toHex0x,
   type CoreThruputClient,
@@ -43,7 +42,8 @@ import { createApprovals } from "./approvals";
 import { createConnections } from "./connections";
 import { deriveSeed } from "./keys";
 import { createNetworks } from "./networks";
-import { createProvider, trustedOrigin } from "./provider";
+import { createPreviews } from "./previews";
+import { createProvider, submissionError, trustedOrigin } from "./provider";
 import { createSession } from "./session";
 import { createSettings } from "./settings";
 import { createSignedApprovals } from "./signatures";
@@ -111,6 +111,7 @@ async function start() {
     connections,
     approvals,
     signatures,
+    previews: createPreviews({ networks, accounts }),
     sendChange,
     changeTimeoutMs: 50,
     balanceTimeoutMs: 50,
@@ -184,7 +185,8 @@ function openPort(
       send({ type: "request", id, request });
       await vi.waitFor(() => {
         if (!replies.some((reply) => reply.id === id)) throw new Error("wait");
-      });
+        // A busy machine can be slow to sign; the default 1 s is too short.
+      }, 5_000);
       return replies.find((reply) => reply.id === id)!;
     },
   };
@@ -212,6 +214,43 @@ describe("trustedOrigin", () => {
     [undefined, null],
   ])("reads %j as %s", (sender, origin) => {
     expect(trustedOrigin(sender as Browser.runtime.MessageSender)).toBe(origin);
+  });
+});
+
+describe("submissionError", () => {
+  const facts = (outcome: "notSubmitted" | "unknown", reason: string) => ({
+    transaction: {
+      hash: new Uint8Array(32),
+      outcome,
+      reason,
+    } as never,
+  });
+
+  it.each([
+    [
+      new ThruputError(
+        "transactionNotSubmitted",
+        "x",
+        facts("notSubmitted", "requestInvalid"),
+      ),
+      "The wallet did not send the transaction",
+    ],
+    [
+      new ThruputError("nativeRpcError", "rejected", {
+        context: { kind: "transactionRejected" } as never,
+        ...facts("unknown", "nodeRejected"),
+      }),
+      "The network refused the transaction: rejected",
+    ],
+    [
+      new ThruputError("httpRequestFailed", "x", {
+        context: { endpoint: "e", method: "m" },
+        ...facts("unknown", "disconnected"),
+      }),
+      "The wallet could not confirm the submission. Check the transaction hash before you try again.",
+    ],
+  ])("explains %s", (error, message) => {
+    expect(submissionError(error)).toMatchObject({ code: -32603, message });
   });
 });
 
@@ -486,6 +525,7 @@ describe("provider", () => {
       connections,
       approvals,
       signatures: createSignedApprovals({ store }),
+      previews: createPreviews({ networks, accounts }),
       ready: () => loaded,
       sendChange: async () => true,
     });
@@ -802,6 +842,31 @@ describe("signing", () => {
     },
   );
 
+  it("builds one preview at a time for each site", async () => {
+    const setup = await connected();
+    let answer!: (value: { rawBalance: bigint }) => void;
+    setup.rpc.getBalance.mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    const params = {
+      account: setup.list[0]!.address,
+      networkHash: HASH,
+      transaction: unsignedTransaction(0),
+    };
+    const first = setup.page.request({ method: "signTransaction", params });
+    await vi.waitFor(() => expect(setup.rpc.getBalance).toHaveBeenCalled());
+    const second = await setup.page.request({
+      method: "signTransaction",
+      params,
+    });
+    expect(second.error).toMatchObject({ code: -32002 });
+    expect(setup.rpc.getBalance).toHaveBeenCalledOnce();
+    answer({ rawBalance: 0n });
+    await vi.waitFor(() => expect(setup.opened).toHaveLength(1));
+    setup.approvals.reject(setup.opened[0]!);
+    await first;
+  });
+
   it("does not broadcast when the wallet locks while it takes the approval", async () => {
     const setup = await connected();
     const result = await signed(setup);
@@ -920,14 +985,29 @@ describe("signing", () => {
     );
   });
 
+  it("reports a failure that may have reached the network, and uses its approval anyway", async () => {
+    const setup = await connected();
+    const result = await signed(setup);
+    setup.rpc.sendTransaction.mockRejectedValueOnce(
+      new Error("socket hang up"),
+    );
+    const failed = await submit(setup, result.signedTransaction);
+    expect(failed.error).toMatchObject({
+      code: -32603,
+      message: expect.stringContaining("Check the transaction hash"),
+    });
+    expect((await submit(setup, result.signedTransaction)).error).toMatchObject(
+      { code: 4100 },
+    );
+  });
+
   it("reports a refused transaction, and uses its approval anyway", async () => {
     const setup = await connected();
     const result = await signed(setup);
     setup.rpc.sendTransaction.mockRejectedValueOnce(
-      new NativeRpcError(
-        new JsonRpcError(-32050, "scheduler admission failed"),
-        "sendTransaction",
-      ),
+      new ThruputError("nativeRpcError", "transaction rejected", {
+        context: { kind: "transactionRejected" } as never,
+      }),
     );
     const failed = await submit(setup, result.signedTransaction);
     expect(failed.error).toMatchObject({

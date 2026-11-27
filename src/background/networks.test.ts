@@ -1,6 +1,6 @@
 import {
   FUTURENET_RPC_URL,
-  NetworkMismatchError,
+  ThruputError,
   type Cluster,
   type CoreThruputClient,
   type NetworkInfo,
@@ -39,12 +39,12 @@ async function connectFake(
   if (capabilities.includes("airdrop") && !endpoint.airdrop)
     throw new Error("missing capability");
   if (pin !== null && pin !== endpoint.networkHash)
-    throw new NetworkMismatchError(
-      { capabilities: [] } as Cluster,
-      {
-        networkHash: new Uint8Array(32),
-      } as unknown as NetworkInfo,
-    );
+    throw new ThruputError("networkMismatch", "The network changed", {
+      context: {
+        cluster: { capabilities: [] } as unknown as Cluster,
+        actual: { networkHash: new Uint8Array(32) } as unknown as NetworkInfo,
+      },
+    });
   return {
     client: { rpcUrl } as unknown as CoreThruputClient,
     networkHash: endpoint.networkHash,

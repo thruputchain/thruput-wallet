@@ -57,6 +57,10 @@ describe(`sign and submit (${BROWSER})`, () => {
   it("warns when the compute limit is larger than the free balance", async () => {
     const approval = await requestSignature();
     const text = await approval.bodyText();
+    // The preview decodes the native transfer with the built-in interface.
+    expect(text).toContain("ERC20.transfer");
+    expect(text).toContain("Native token");
+    expect(text).toContain("0.0000001 native tokens");
     expect(text).toContain("Compute limit");
     expect(text).toContain("1,000,000");
     expect(text).toContain("the network will drop this transaction");

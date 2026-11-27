@@ -3,6 +3,7 @@ import type { SignApprovalView } from "@/shared/messages";
 import { Button } from "../components/Button";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
+import { TransactionPreview } from "../components/TransactionPreview";
 import { displayAddress, formatCount, shorten } from "../format";
 import { errorMessage, useLoadedState, useWalletAction } from "../wallet";
 import { RejectButton, SiteHeader } from "./shared";
@@ -33,6 +34,19 @@ export function SignRequest({ approval }: { approval: SignApprovalView }) {
       description={`On ${network?.name ?? "this network"}. Check the transaction before you sign it.`}
     >
       <SiteHeader origin={approval.origin} />
+      {transaction.freeBalance === null ? (
+        <Notice tone="warning">
+          The wallet could not read this account's free balance. If it does not
+          cover the compute limit, the network will drop this transaction.
+        </Notice>
+      ) : (
+        exceedsFreeBalance(transaction) && (
+          <Notice tone="warning">
+            The compute limit is larger than this account's free balance, so the
+            network will drop this transaction. Add funds to the account first.
+          </Notice>
+        )
+      )}
       <dl className="grid gap-2 text-sm/5">
         <Detail label="Account">
           <span className="font-medium">
@@ -57,34 +71,21 @@ export function SignRequest({ approval }: { approval: SignApprovalView }) {
           {formatCount(transaction.expiryHeight)}
         </Detail>
       </dl>
+      <TransactionPreview preview={transaction.preview} />
       <div className="grid gap-0.5 text-sm/5">
         <p className="text-muted-foreground">Transaction hash</p>
         <p className="font-mono text-xs/4 break-all text-foreground">
           {transaction.hash}
         </p>
       </div>
-      {transaction.freeBalance === null ? (
-        <Notice tone="warning">
-          The wallet could not read this account's free balance. If it does not
-          cover the compute limit, the network will drop this transaction.
-        </Notice>
-      ) : (
-        exceedsFreeBalance(transaction) && (
-          <Notice tone="warning">
-            The compute limit is larger than this account's free balance, so the
-            network will drop this transaction. Add funds to the account first.
-          </Notice>
-        )
-      )}
       <Notice>
-        The wallet cannot show what this transaction does yet. Sign it only if
-        you trust this site. Signing does not send it: the site can send it
-        once, within 10 minutes.
+        Signing does not send the transaction. The site can send it once, within
+        10 minutes.
       </Notice>
       {decide.error && (
         <Notice tone="error">{errorMessage(decide.error)}</Notice>
       )}
-      <div className="grid grid-cols-2 gap-3">
+      <div className="sticky bottom-0 -mx-4 grid grid-cols-2 gap-3 border-t border-line bg-background p-4">
         <RejectButton id={approval.id} label="Reject" />
         <Button
           variant="primary"

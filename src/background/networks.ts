@@ -6,7 +6,7 @@ import {
   HttpTransport,
   LOCALNET_RPC_URL,
   localnet,
-  NetworkMismatchError,
+  isThruputError,
   networkHash as toNetworkHash,
   toBase58,
   type ClusterCapability,
@@ -87,7 +87,7 @@ export interface RpcIdentity {
 
 /**
  * Connect to an RPC endpoint. With `pin`, the SDK checks that the endpoint has
- * that network hash, and throws `NetworkMismatchError` if not.
+ * that network hash, and throws error code `networkMismatch` if not.
  */
 export async function connectRpc(
   rpcUrl: string,
@@ -339,7 +339,7 @@ export function createNetworks({
         return (await connected(network)).client;
       } catch (error) {
         if (error instanceof WalletError) throw error;
-        if (error instanceof NetworkMismatchError)
+        if (isThruputError(error, "networkMismatch"))
           throw new WalletError(
             "networkChanged",
             `${network.name} has a new network identity. Confirm it in the wallet.`,

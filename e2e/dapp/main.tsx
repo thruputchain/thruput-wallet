@@ -27,6 +27,18 @@ function selfTransfer(address: string) {
 }
 
 /**
+ * The wallet's numeric provider code. The SDK adapter keeps it in
+ * `context.providerCode`; the raw provider throws it as `code`.
+ */
+function errorCode(error: unknown): string {
+  const { code, context } = error as {
+    code?: unknown;
+    context?: { providerCode?: number };
+  };
+  return String(context?.providerCode ?? code ?? error);
+}
+
+/**
  * A test dapp for the end-to-end tests. It uses `@thruputchain/react` the way
  * an app would. `?rpc=` is the RPC URL of the test node. Elements that tests
  * read have a `data-testid`.
@@ -44,7 +56,7 @@ function App() {
   function run(task: () => Promise<string>) {
     setResult("waiting");
     task().then(setResult, (error: unknown) =>
-      setResult(`error ${(error as { code?: number }).code ?? String(error)}`),
+      setResult(`error ${errorCode(error)}`),
     );
   }
 

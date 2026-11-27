@@ -122,6 +122,48 @@ export interface TransactionSummary {
   freeBalance: string | null;
   /** The last block that can include the transaction, a decimal string. */
   expiryHeight: string;
+  preview: TransactionPreview;
+}
+
+/**
+ * What a transaction asks for, in words. Decoding shows the request; it does
+ * not prove what a contract does.
+ */
+export interface TransactionPreview {
+  /**
+   * `execute` makes calls from the wallet, `deploy` deploys a contract, and
+   * `unknown` means the wallet could not read the root call.
+   */
+  action: "execute" | "deploy" | "unknown";
+  calls: CallPreview[];
+  /** Calls over the preview's limit, which it does not show. */
+  omitted: number;
+  /** For `deploy`: the code to deploy, and the native tokens it gets. */
+  deployment: { codeHash: string; funding: string } | null;
+  /** Hashes of contract code that the transaction attaches, base58. */
+  attachedCode: string[];
+  /** Some values were cut to fit the preview's size limit. */
+  truncated: boolean;
+}
+
+/** One call, decoded when the wallet knows the contract's interface. */
+export interface CallPreview {
+  /** The contract address as a Z StrKey. */
+  contract: string;
+  /** A known name for the contract, such as "Native token". */
+  contractName: string | null;
+  /**
+   * `spec` is decoded from the contract's spec on the chain, `builtin` from
+   * an interface built into the wallet, and `none` is not decoded.
+   */
+  source: "spec" | "builtin" | "none";
+  /** `Interface.method`, or null when the call is not decoded. */
+  method: string | null;
+  arguments: { name: string; value: string }[];
+  /** The selector and calldata as hex, when the call is not decoded. */
+  raw: { selector: string; calldata: string } | null;
+  /** The call's gas limit, a decimal string. */
+  computeLimit: string;
 }
 
 /** A site connected on the selected network. */

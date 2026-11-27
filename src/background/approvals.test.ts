@@ -172,6 +172,14 @@ describe("approvals", () => {
       computeLimit: "1000",
       freeBalance: "5",
       expiryHeight: "9",
+      preview: {
+        action: "unknown" as const,
+        calls: [],
+        omitted: 0,
+        deployment: null,
+        attachedCode: [],
+        truncated: false,
+      },
     };
     const decision = approvals.requestSign({
       ...request(),
