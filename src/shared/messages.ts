@@ -179,6 +179,8 @@ export interface TransactionPreview {
    * this transaction.
    */
   grants: GrantPreview[];
+  /** Grants over the preview's limit, which it does not show. */
+  omittedGrants: number;
   /** Some values were cut to fit the preview's size limit. */
   truncated: boolean;
 }
@@ -207,8 +209,11 @@ export interface CallPreview {
 
 /** An auth token that the wallet mints in the account's name. */
 export interface GrantPreview {
-  /** The contract that may use the grant, as a Z StrKey. */
-  consumer: string;
+  /**
+   * The contract that may use the grant, as a Z StrKey. Null when the wallet
+   * cannot read the grant; `payload` then holds its raw bytes.
+   */
+  consumer: string | null;
   /** A known name for the consumer. */
   consumerName: string | null;
   /** What the grant allows, as the consumer reads it: raw data, as hex. */

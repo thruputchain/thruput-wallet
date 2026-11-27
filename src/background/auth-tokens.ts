@@ -1,9 +1,13 @@
 import { XdrReader } from "@thruputchain/protocol";
 
 /** The protocol's limits on an auth token (`hogd/protocol/auth_token.x`). */
-const MAX_PAYLOAD_BYTES = 256;
+export const MAX_PAYLOAD_BYTES = 256;
 const MAX_CHILD_NODES = 4;
-const MAX_DEPTH = 4;
+/**
+ * The protocol's default depth is 4, but a network can raise it
+ * (`max_auth_token_depth`). This is only a safety cap for decoding.
+ */
+const MAX_DEPTH = 16;
 
 /**
  * One node of an auth token: the contract that may consume it, its payload,
@@ -17,7 +21,8 @@ export interface AuthTokenNode {
 
 /**
  * Decode an XDR `AuthTokenNode`, as `DefaultWallet.execute` takes it in
- * `mints`. Throws on malformed or trailing bytes.
+ * `mints`. Throws on malformed or trailing bytes. The protocol package has
+ * no codec for it yet (GH-758).
  *
  * ```text
  * struct AuthTokenNode {

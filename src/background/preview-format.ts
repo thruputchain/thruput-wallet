@@ -250,6 +250,10 @@ function emitHex(bytes: Uint8Array, emit: (part: string) => void) {
 }
 
 /** Bytes as hex, cut to the value limit. */
-export function formatBytes(bytes: Uint8Array, limits: Limits): string {
-  return limits.render((emit) => emitHex(bytes, emit));
+export function formatBytes(
+  bytes: Uint8Array,
+  limits: Limits,
+  limit = VALUE_CHARS,
+): string {
+  return limits.render((emit) => emitHex(bytes, emit), limit);
 }

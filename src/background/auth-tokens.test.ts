@@ -8,7 +8,28 @@ const leaf = (fill: number, payload = [fill]): AuthTokenNode => ({
   children: [],
 });
 
+/** A chain of nodes, `depth` levels deep. */
+const chain = (depth: number): AuthTokenNode =>
+  Array.from({ length: depth - 1 }, (_, i) => i + 2).reduce<AuthTokenNode>(
+    (child, i) => ({ ...leaf(i), children: [child] }),
+    leaf(1),
+  );
+
 describe("decodeAuthTokenNode", () => {
+  it("accepts the protocol's limits, and the deeper trees a network can allow", () => {
+    const full = {
+      ...leaf(1, Array(256).fill(7)),
+      children: [2, 3, 4, 5].map((i) => leaf(i)),
+    };
+    expect(decodeAuthTokenNode(encodeAuthTokenNode(full))).toEqual(full);
+    expect(decodeAuthTokenNode(encodeAuthTokenNode(chain(4)))).toEqual(
+      chain(4),
+    );
+    expect(decodeAuthTokenNode(encodeAuthTokenNode(chain(16)))).toEqual(
+      chain(16),
+    );
+  });
+
   it("reads a node and its children", () => {
     const node = { ...leaf(1, [1, 2, 3]), children: [leaf(2), leaf(3)] };
     expect(decodeAuthTokenNode(encodeAuthTokenNode(node))).toEqual(node);
@@ -46,14 +67,28 @@ describe("decodeAuthTokenNode", () => {
         children: [1, 2, 3, 4, 5].map((i) => leaf(i)),
       }),
     ],
+    ["too deep nesting", encodeAuthTokenNode(chain(17))],
     [
-      "too deep nesting",
-      encodeAuthTokenNode(
-        [2, 3, 4, 5].reduce<AuthTokenNode>(
-          (child, i) => ({ ...leaf(i), children: [child] }),
-          leaf(1),
-        ),
-      ),
+      "non-zero padding",
+      new Uint8Array([
+        ...new Uint8Array(32),
+        0,
+        0,
+        0,
+        1,
+        7,
+        0,
+        0,
+        1, // payload of 1 byte, padding not zero
+        0,
+        0,
+        0,
+        0,
+      ]),
+    ],
+    [
+      "a huge child count",
+      new Uint8Array([...new Uint8Array(32), 0, 0, 0, 0, 255, 255, 255, 255]),
     ],
     [
       "a payload over 256 bytes",
