@@ -1,0 +1,415 @@
+import { readFileSync } from "node:fs";
+import {
+  addressFromBase58,
+  addressToStrkey,
+  blockHeight,
+  buildNamedCodecs,
+  createDefaultWalletBatchInvocation,
+  createInvocation,
+  createPubkeyAccount,
+  defaultWalletAdapter,
+  deriveEntrypointID,
+  Ed25519Signer,
+  encodeCalldata,
+  gasAmount,
+  hashContract,
+  prepareContractDeployment,
+  readContractArtifactSpec,
+  rv32Contract,
+  toBase58,
+  type ContractAddress,
+  type CoreThruputClient,
+  type Invocation,
+} from "@thruputchain/client";
+import type { EffectiveContractSpecResult } from "@thruputchain/client/actions";
+import {
+  DefaultWallet,
+  DefaultWalletSpec,
+  ERC20,
+  ERC20Spec,
+} from "@thruputchain/client/contracts";
+import { createTransaction } from "@thruputchain/client/transaction";
+import {
+  calldata,
+  codec,
+  NATIVE_TOKEN_ADDRESS,
+  serialize,
+} from "@thruputchain/protocol";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { AccountsModule } from "./accounts";
+import type { NetworksModule } from "./networks";
+import { createPreviews } from "./previews";
+
+const actions = vi.hoisted(() => ({
+  getEffectiveContractSpec: vi.fn(),
+  readViews: vi.fn(),
+}));
+vi.mock("@thruputchain/client/actions", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  ...actions,
+}));
+
+/** A real Voting artifact in format v7, built by CLI 0.48.0 from thruput-examples. */
+const VOTING = rv32Contract(
+  readFileSync(new URL("./fixtures/voting.rv32a", import.meta.url)),
+);
+const votingSpec = (() => {
+  const result = readContractArtifactSpec(
+    serialize(VOTING, codec.Contract),
+    hashContract(VOTING),
+  );
+  if (result.kind !== "spec") throw new Error("The fixture has no spec");
+  return result.spec;
+})();
+
+const account = createPubkeyAccount({
+  signer: Ed25519Signer.fromSeed(new Uint8Array(32).fill(1)),
+  nonce: 0n,
+});
+const ME = account.address;
+const VOTING_ADDRESS = addressFromBase58(
+  "2NKeRPtgf5TKJNkwLvUbQYKYQ89ZFx2NfFTujRDfyKop",
+);
+const TOKEN = addressFromBase58("8SWGT4cBqcADCAbjYfV1GLP6EyMEYhevqHax1pyjE1e8");
+const UNKNOWN = addressFromBase58(
+  "BHfqrDnWrT259PjciruPMzWQuHRS8c5ebK34PqpAtLig",
+);
+const G = gasAmount(500_000n);
+
+/** What the chain reports for each contract address, by base58. */
+let deployed: Map<string, EffectiveContractSpecResult["artifactSpec"]>;
+
+function effective(
+  artifactSpec: EffectiveContractSpecResult["artifactSpec"],
+): EffectiveContractSpecResult {
+  return {
+    selection: { source: "explicitDeployment", contract: {} },
+    artifactSpec,
+    nativeInterface: null,
+  } as unknown as EffectiveContractSpecResult;
+}
+
+beforeEach(() => {
+  deployed = new Map([
+    [
+      toBase58(VOTING_ADDRESS),
+      { kind: "spec", schemaVersion: 1, spec: votingSpec },
+    ],
+    [toBase58(TOKEN), { kind: "spec", schemaVersion: 1, spec: ERC20Spec }],
+    [toBase58(UNKNOWN), { kind: "absent" }],
+  ]);
+  actions.getEffectiveContractSpec.mockReset();
+  actions.getEffectiveContractSpec.mockImplementation(
+    async (_client: unknown, { address }: { address: Uint8Array }) => {
+      // Accounts resolve to the network's default wallet.
+      if (toBase58(address) === toBase58(ME))
+        return {
+          selection: { source: "networkDefault", contract: {} },
+          artifactSpec: { kind: "native" },
+          nativeInterface: { name: "DefaultWallet", spec: DefaultWalletSpec },
+        };
+      const spec = deployed.get(toBase58(address));
+      if (spec === undefined)
+        return { selection: null, artifactSpec: null, nativeInterface: null };
+      return effective(spec);
+    },
+  );
+  actions.readViews.mockReset();
+  actions.readViews.mockResolvedValue({
+    stateBlockHeight: 1n,
+    results: [
+      { kind: "return", value: "tUSDC" },
+      { kind: "return", value: 6n },
+    ],
+  });
+});
+
+function setup({
+  client = async () => ({}) as CoreThruputClient,
+  timeoutMs,
+}: {
+  client?: () => Promise<CoreThruputClient>;
+  timeoutMs?: number;
+} = {}) {
+  return createPreviews({
+    networks: {
+      selected: () => ({ networkHash: "hash" }),
+      client,
+    } as unknown as NetworksModule,
+    accounts: {
+      list: () => [{ address: toBase58(ME), name: "Main" }],
+    } as unknown as AccountsModule,
+    ...(timeoutMs !== undefined && { timeoutMs }),
+  });
+}
+
+/** A Voting call, encoded from the spec as a generated binding would. */
+function votingCall(method: string, args: unknown[]): Invocation {
+  const voting = votingSpec.interfaces[0]!;
+  return createInvocation({
+    invoked_address: VOTING_ADDRESS,
+    entrypoint: deriveEntrypointID(voting.name, voting.vers, method),
+    gas_limit: G,
+    calldata: encodeCalldata(
+      votingSpec,
+      voting.name,
+      method,
+      args,
+      buildNamedCodecs(votingSpec.type_defs),
+    ),
+  });
+}
+
+/** A DefaultWallet transaction from the test account. */
+function transaction(
+  calls: Invocation[],
+  contractsToDeploy: Parameters<
+    typeof createTransaction
+  >[0]["contracts_to_deploy"] = [],
+) {
+  return createTransaction({
+    invocation:
+      calls.length === 1
+        ? defaultWalletAdapter.createRootInvocation(ME, {
+            invocation: calls[0]!,
+            gasLimit: gasAmount(2_000_000n),
+          })
+        : createDefaultWalletBatchInvocation(ME, {
+            invocations: calls,
+            gasLimit: gasAmount(2_000_000n),
+          }),
+    uniquifier: { block_expiry_height: blockHeight(100n), nonce: 1n },
+    contracts_to_deploy: contractsToDeploy,
+    auth_claim: account.authClaim,
+  });
+}
+
+const strkey = (address: ContractAddress) => addressToStrkey(address);
+
+describe("previews", () => {
+  it("decodes a call with the contract's spec from the chain", async () => {
+    const definition = {
+      title: "Lunch",
+      description: "Where?",
+      questions: [{ title: "Place", options: ["A", "B"] }],
+    };
+    const preview = await setup().describe(
+      transaction([votingCall("create_poll", [definition])]),
+    );
+    expect(preview).toMatchObject({ action: "execute", omitted: 0 });
+    expect(preview.calls).toEqual([
+      {
+        contract: strkey(VOTING_ADDRESS),
+        contractName: null,
+        source: "spec",
+        method: "Voting.create_poll",
+        arguments: [
+          {
+            name: "definition",
+            value:
+              '{ title: "Lunch", description: "Where?", questions: [{ title: "Place", options: ["A", "B"] }] }',
+          },
+        ],
+        raw: null,
+        computeLimit: "500000",
+      },
+    ]);
+  });
+
+  it("decodes native token transfers with the built-in interface, and names known addresses", async () => {
+    const preview = await setup().describe(
+      transaction([
+        ERC20.v0_1.transfer.invocation(NATIVE_TOKEN_ADDRESS, G, {
+          receiver: ME,
+          amount: 25_000_000n,
+        }),
+      ]),
+    );
+    expect(preview.calls[0]).toMatchObject({
+      contractName: "Native token",
+      source: "builtin",
+      method: "ERC20.transfer",
+      arguments: [
+        { name: "receiver", value: `${strkey(ME)} (Main)` },
+        { name: "amount", value: "2.5 native tokens" },
+      ],
+    });
+    expect(actions.getEffectiveContractSpec).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ address: NATIVE_TOKEN_ADDRESS }),
+      expect.anything(),
+    );
+  });
+
+  it("shows token amounts with the token's symbol and decimals", async () => {
+    const preview = await setup().describe(
+      transaction([
+        ERC20.v0_1.adjustAllowance.invocation(TOKEN, G, {
+          spender: VOTING_ADDRESS,
+          difference: 2_500_000n,
+        }),
+      ]),
+    );
+    expect(preview.calls[0]!.arguments).toEqual([
+      { name: "spender", value: strkey(VOTING_ADDRESS) },
+      { name: "difference", value: "2.5 tUSDC" },
+    ]);
+  });
+
+  it("shows raw amounts when the token has no metadata", async () => {
+    actions.readViews.mockResolvedValue({
+      stateBlockHeight: 1n,
+      results: [{ kind: "abort" }, { kind: "abort" }],
+    });
+    const preview = await setup().describe(
+      transaction([
+        ERC20.v0_1.transfer.invocation(TOKEN, G, { receiver: ME, amount: 5n }),
+      ]),
+    );
+    expect(preview.calls[0]!.arguments[1]).toEqual({
+      name: "amount",
+      value: "5",
+    });
+  });
+
+  it("shows the raw selector and calldata of a call it cannot decode", async () => {
+    const call = createInvocation({
+      invoked_address: UNKNOWN,
+      entrypoint: deriveEntrypointID("Thing", "1.0.0", "go"),
+      gas_limit: G,
+      calldata: calldata(new Uint8Array([1, 2, 255])),
+    });
+    const preview = await setup().describe(transaction([call]));
+    expect(preview.calls[0]).toMatchObject({
+      source: "none",
+      method: null,
+      arguments: [],
+      raw: { calldata: "0x0102ff" },
+    });
+    expect(preview.calls[0]!.raw!.selector).toMatch(/^0x[0-9a-f]+$/);
+  });
+
+  it("shows raw data when the calldata does not match the spec", async () => {
+    const valid = votingCall("open_poll", [1n]);
+    // A trailing byte makes the calldata invalid for the method.
+    const bytes = new Uint8Array([...valid.calldata, 0]);
+    const preview = await setup().describe(
+      transaction([{ ...valid, calldata: calldata(bytes) }]),
+    );
+    expect(preview.calls[0]).toMatchObject({ source: "none", method: null });
+    expect(preview.calls[0]!.raw!.calldata).toMatch(/00$/);
+  });
+
+  it("decodes each call of a batch", async () => {
+    const preview = await setup().describe(
+      transaction([
+        votingCall("open_poll", [1n]),
+        votingCall("vote", [1n, 0n, 1n]),
+      ]),
+    );
+    expect(preview.calls.map((call) => call.method)).toEqual([
+      "Voting.open_poll",
+      "Voting.vote",
+    ]);
+    expect(preview.calls[1]!.arguments).toEqual([
+      { name: "id", value: "1" },
+      { name: "question", value: "0" },
+      { name: "option", value: "1" },
+    ]);
+  });
+
+  it("shows the code and funding of a deployment, and the code a transaction attaches", async () => {
+    const deployment = prepareContractDeployment({
+      deployer: ME,
+      contract: VOTING,
+    });
+    const root = DefaultWallet.v0_1.deploy.invocation(
+      ME,
+      gasAmount(9_000_000n),
+      {
+        nonce: deployment.deploymentNonce,
+        contractHash: deployment.contractHash,
+        amount: 15_000_000n,
+        initializer: null,
+      },
+    );
+    const preview = await setup().describe(
+      createTransaction({
+        invocation: root,
+        uniquifier: { block_expiry_height: blockHeight(100n), nonce: 1n },
+        contracts_to_deploy: [VOTING],
+        auth_claim: account.authClaim,
+      }),
+    );
+    expect(preview).toMatchObject({
+      action: "deploy",
+      calls: [],
+      deployment: {
+        codeHash: toBase58(hashContract(VOTING)),
+        funding: "1.5 native tokens",
+      },
+      attachedCode: [toBase58(hashContract(VOTING))],
+    });
+  });
+
+  it("reads each contract's spec once", async () => {
+    const previews = setup();
+    await previews.describe(transaction([votingCall("open_poll", [1n])]));
+    await previews.describe(transaction([votingCall("close_poll", [1n])]));
+    expect(actions.getEffectiveContractSpec).toHaveBeenCalledTimes(2); // The wallet root, then Voting.
+  });
+
+  it("reads a contract that was not deployed again next time", async () => {
+    deployed.delete(toBase58(VOTING_ADDRESS));
+    const previews = setup();
+    const first = await previews.describe(
+      transaction([votingCall("open_poll", [1n])]),
+    );
+    expect(first.calls[0]!.source).toBe("none");
+    deployed.set(toBase58(VOTING_ADDRESS), {
+      kind: "spec",
+      schemaVersion: 1,
+      spec: votingSpec,
+    });
+    const second = await previews.describe(
+      transaction([votingCall("open_poll", [1n])]),
+    );
+    expect(second.calls[0]!.source).toBe("spec");
+  });
+
+  it("still shows a preview when the network is unreachable", async () => {
+    const preview = await setup({
+      client: () => Promise.reject(new Error("offline")),
+    }).describe(transaction([votingCall("open_poll", [1n])]));
+    // Without the root's spec, the wallet cannot see inside it.
+    expect(preview).toMatchObject({
+      action: "unknown",
+      calls: [{ source: "none" }],
+    });
+  });
+
+  it("stops waiting for a slow network at its deadline", async () => {
+    actions.getEffectiveContractSpec.mockImplementation(
+      () => new Promise(() => {}),
+    );
+    const preview = await setup({ timeoutMs: 50 }).describe(
+      transaction([votingCall("open_poll", [1n])]),
+    );
+    expect(preview.calls[0]!.source).toBe("none");
+  });
+
+  it("cuts long values, and says so", async () => {
+    const definition = {
+      title: "x".repeat(5_000),
+      description: "",
+      questions: [{ title: "Q", options: ["A", "B"] }],
+    };
+    const preview = await setup().describe(
+      transaction([votingCall("create_poll", [definition])]),
+    );
+    expect(preview.truncated).toBe(true);
+    expect(preview.calls[0]!.arguments[0]!.value.length).toBeLessThanOrEqual(
+      513,
+    );
+  });
+});

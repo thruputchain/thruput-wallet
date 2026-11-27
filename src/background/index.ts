@@ -10,6 +10,7 @@ import { createApprovals } from "./approvals";
 import { createConnections } from "./connections";
 import { createHandlers } from "./handlers";
 import { createNetworks } from "./networks";
+import { createPreviews } from "./previews";
 import { createProvider } from "./provider";
 import { createRouter } from "./router";
 import { createSession } from "./session";
@@ -40,6 +41,7 @@ export function startBackground() {
   const connections = createConnections({ store });
   const approvals = createApprovals();
   const signatures = createSignedApprovals({ store });
+  const previews = createPreviews({ networks, accounts });
   const provider = createProvider({
     store,
     session,
@@ -48,6 +50,7 @@ export function startBackground() {
     connections,
     approvals,
     signatures,
+    previews,
     ready: () => ready,
   });
 

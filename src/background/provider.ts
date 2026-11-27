@@ -5,7 +5,7 @@ import {
   fromHex0x,
   hashFromBase58,
   hashSignedTransaction,
-  NativeRpcError,
+  isThruputError,
   networkHash as toNetworkHash,
   sendTransaction,
   toBase58,
@@ -47,6 +47,7 @@ import type { AccountsModule } from "./accounts";
 import type { ApprovalsModule } from "./approvals";
 import type { ConnectionsModule } from "./connections";
 import type { NetworksModule } from "./networks";
+import type { PreviewsModule } from "./previews";
 import type { SessionModule } from "./session";
 import {
   signedDigest,
@@ -78,6 +79,7 @@ export interface ProviderOptions {
   connections: ConnectionsModule;
   approvals: ApprovalsModule;
   signatures: SignedApprovalsModule;
+  previews: PreviewsModule;
   /** Resolves when storage has loaded. Ports can connect before that. */
   ready?: () => Promise<void>;
   /** Send a session change to a tab. Tests replace this. */
@@ -106,6 +108,7 @@ export function createProvider({
   connections,
   approvals,
   signatures,
+  previews,
   ready: loaded = () => Promise.resolve(),
   sendChange = (tabId, message) =>
     browser.tabs.sendMessage(tabId, message, { frameId: 0 }),
@@ -486,12 +489,17 @@ export function createProvider({
     hex: string,
     account: WalletAccount,
   ): Promise<TransactionSummary> {
+    const [balance, preview] = await Promise.all([
+      freeBalance(account.address),
+      previews.describe(transaction),
+    ]);
     return {
       // The transaction hash is the SHA-256 of its unsigned bytes.
       hash: toBase58(sha256(fromHex0x(hex))),
       computeLimit: transaction.invocation.gas_limit.toString(),
-      freeBalance: await freeBalance(account.address),
+      freeBalance: balance,
       expiryHeight: transaction.uniquifier.block_expiry_height.toString(),
+      preview,
     };
   }
 
@@ -680,17 +688,22 @@ function toProviderError(error: unknown): WalletProviderError {
 }
 
 /**
- * The error for a failed submission. The SDK reports a refusal that it is
- * sure of as an RPC error. Any other failure after the send started may still
- * have reached the network.
+ * The error for a failed submission. Only a refusal from the node proves that
+ * the transaction was not accepted; any other failure after the send started
+ * may still have reached the network.
  */
 function submissionError(error: unknown): WalletProviderError {
   if (error instanceof WalletProviderError || error instanceof WalletError)
     return toProviderError(error);
-  if (error instanceof NativeRpcError)
+  if (isThruputError(error) && error.transaction?.reason === "nodeRejected")
     return new WalletProviderError(
       -32603,
-      `The network refused the transaction: ${error.rpcMessage.slice(0, 256)}`,
+      `The network refused the transaction: ${error.message.slice(0, 256)}`,
+    );
+  if (isThruputError(error) && error.transaction?.outcome === "notSubmitted")
+    return new WalletProviderError(
+      -32603,
+      "The wallet did not send the transaction",
     );
   return new WalletProviderError(
     -32603,

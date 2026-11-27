@@ -8,8 +8,7 @@ import {
   gasAmount,
   hashFromBase58,
   hashSignedTransaction,
-  JsonRpcError,
-  NativeRpcError,
+  ThruputError,
   networkHash,
   toHex0x,
   type CoreThruputClient,
@@ -43,6 +42,7 @@ import { createApprovals } from "./approvals";
 import { createConnections } from "./connections";
 import { deriveSeed } from "./keys";
 import { createNetworks } from "./networks";
+import { createPreviews } from "./previews";
 import { createProvider, trustedOrigin } from "./provider";
 import { createSession } from "./session";
 import { createSettings } from "./settings";
@@ -111,6 +111,7 @@ async function start() {
     connections,
     approvals,
     signatures,
+    previews: createPreviews({ networks, accounts }),
     sendChange,
     changeTimeoutMs: 50,
     balanceTimeoutMs: 50,
@@ -184,7 +185,8 @@ function openPort(
       send({ type: "request", id, request });
       await vi.waitFor(() => {
         if (!replies.some((reply) => reply.id === id)) throw new Error("wait");
-      });
+        // A busy machine can be slow to sign; the default 1 s is too short.
+      }, 5_000);
       return replies.find((reply) => reply.id === id)!;
     },
   };
@@ -486,6 +488,7 @@ describe("provider", () => {
       connections,
       approvals,
       signatures: createSignedApprovals({ store }),
+      previews: createPreviews({ networks, accounts }),
       ready: () => loaded,
       sendChange: async () => true,
     });
@@ -920,14 +923,29 @@ describe("signing", () => {
     );
   });
 
+  it("reports a failure that may have reached the network, and uses its approval anyway", async () => {
+    const setup = await connected();
+    const result = await signed(setup);
+    setup.rpc.sendTransaction.mockRejectedValueOnce(
+      new Error("socket hang up"),
+    );
+    const failed = await submit(setup, result.signedTransaction);
+    expect(failed.error).toMatchObject({
+      code: -32603,
+      message: expect.stringContaining("Check the transaction hash"),
+    });
+    expect((await submit(setup, result.signedTransaction)).error).toMatchObject(
+      { code: 4100 },
+    );
+  });
+
   it("reports a refused transaction, and uses its approval anyway", async () => {
     const setup = await connected();
     const result = await signed(setup);
     setup.rpc.sendTransaction.mockRejectedValueOnce(
-      new NativeRpcError(
-        new JsonRpcError(-32050, "scheduler admission failed"),
-        "sendTransaction",
-      ),
+      new ThruputError("nativeRpcError", "transaction rejected", {
+        context: { kind: "transactionRejected" } as never,
+      }),
     );
     const failed = await submit(setup, result.signedTransaction);
     expect(failed.error).toMatchObject({
