@@ -740,6 +740,25 @@ describe("signing", () => {
     ]);
   });
 
+  it("keeps the approval when the wallet has no room for another record", async () => {
+    const setup = await connected();
+    const result = await signed(setup);
+    const room = vi
+      .spyOn(setup.transactions, "assertRoom")
+      .mockImplementationOnce(() => {
+        throw new Error("Too many transactions wait");
+      });
+    expect((await submit(setup, result.signedTransaction)).error).toMatchObject(
+      {
+        code: -32002,
+      },
+    );
+    room.mockRestore();
+    expect((await submit(setup, result.signedTransaction)).result).toEqual({
+      hash: result.hash,
+    });
+  });
+
   it("removes the record and sends nothing when the wallet locks while it saves", async () => {
     const setup = await connected();
     const result = await signed(setup);
@@ -1066,8 +1085,11 @@ describe("signing", () => {
       code: -32603,
       message: expect.stringContaining("refused"),
     });
+    // The site holds the bytes and may send them, so the wallet keeps
+    // tracking them.
     expect(setup.transactions.list("futurenet")[0]).toMatchObject({
-      state: "failed",
+      state: "pending",
+      note: expect.stringContaining("refused"),
     });
     expect((await submit(setup, result.signedTransaction)).error).toMatchObject(
       { code: 4100 },

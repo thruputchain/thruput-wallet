@@ -90,6 +90,7 @@ export interface OperationOutputs {
   revokeConnection: WalletState;
   listTransactions: WalletTransaction[];
   resendTransaction: null;
+  stopTransaction: null;
   clearTransactions: null;
 }
 
@@ -106,7 +107,10 @@ export interface WalletTransaction {
   account: string;
   /** The site that asked for it, or `wallet`. */
   origin: string;
-  /** A short description, such as "ERC20.transfer". */
+  /**
+   * A short description, such as a method name. It can come from a
+   * contract's spec, so it is untrusted text.
+   */
   summary: string;
   state: TransactionState;
   /** Why the transaction is in its state, when the wallet knows. */
@@ -256,6 +260,7 @@ export const operations = {
   revokeConnection: v.strictObject({ origin: text(2048) }),
   listTransactions: v.undefined(),
   resendTransaction: v.strictObject({ hash }),
+  stopTransaction: v.strictObject({ hash }),
   clearTransactions: v.undefined(),
 } satisfies Record<keyof OperationOutputs, v.GenericSchema>;
 

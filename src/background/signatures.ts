@@ -26,7 +26,7 @@ export interface SignedApproval extends SignedScope {
   digest: string;
   /** Transaction hash, base58. */
   hash: string;
-  /** A short description for the activity list, such as "ERC20.transfer". */
+  /** A short description for the activity list. Untrusted: it can come from a spec. */
   summary: string;
   expiresAt: number;
 }

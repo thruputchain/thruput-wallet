@@ -552,6 +552,15 @@ export function createProvider({
   ): Promise<{ hash: string }> {
     const started = session.epoch();
     const { scope } = await scopeOf(origin, params);
+    // Before the approval is used, so that a full queue does not waste it.
+    try {
+      transactions.assertRoom(scope.networkId, params.signedTransaction.length);
+    } catch (error) {
+      throw new WalletProviderError(
+        -32002,
+        error instanceof Error ? error.message : "The wallet is busy",
+      );
+    }
     const approval = await signatures.take(scope, params.signedTransaction);
     if (!approval)
       throw new WalletProviderError(
@@ -582,12 +591,10 @@ export function createProvider({
         summary: approval.summary,
         signedTransaction: params.signedTransaction,
       });
-    } catch (error) {
+    } catch {
       throw new WalletProviderError(
         -32603,
-        error instanceof WalletError && error.code === "forbidden"
-          ? error.message
-          : "The wallet could not save the transaction, so it did not send it",
+        "The wallet could not save the transaction, so it did not send it. Sign it again.",
       );
     }
     try {
@@ -602,9 +609,9 @@ export function createProvider({
         parseSignedTransactionHex(params.signedTransaction),
       );
     } catch (error) {
-      await transactions
-        .sendFailed(hash, sendOutcome(error))
-        .catch(() => undefined);
+      const outcome = sendOutcome(error);
+      if (outcome !== "unknown")
+        await transactions.sendFailed(hash, outcome).catch(() => undefined);
       throw submissionError(error);
     } finally {
       void transactions.track();

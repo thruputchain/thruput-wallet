@@ -101,7 +101,16 @@ export function createHandlers({
     revokeConnection: andState(({ origin }) => provider.revoke(origin)),
     listTransactions: async () => transactions.list(networks.selected().id),
     resendTransaction: async ({ hash }) => {
-      await transactions.resend(hash);
+      // A broadcast needs an unlocked session, as approvals do. A lock while
+      // the wallet connects stops it.
+      if (!session.isUnlocked())
+        throw new WalletError("locked", "Unlock the wallet first");
+      const started = session.epoch();
+      await transactions.resend(hash, () => session.assertEpoch(started));
+      return null;
+    },
+    stopTransaction: async ({ hash }) => {
+      await transactions.stop(hash);
       return null;
     },
     clearTransactions: async () => {

@@ -59,6 +59,11 @@ export function Activity() {
         <Notice tone="error">{errorMessage(transactions.error)}</Notice>
       )}
       {clear.error && <Notice tone="error">{errorMessage(clear.error)}</Notice>}
+      {transactions.isPending && (
+        <p className="text-sm/5 text-muted-foreground" role="status">
+          Loading…
+        </p>
+      )}
       {transactions.isSuccess && list.length === 0 && (
         <p className="text-sm/5 text-muted-foreground">No activity yet.</p>
       )}
@@ -75,7 +80,9 @@ export function Activity() {
 
 function TransactionRow({ entry }: { entry: WalletTransaction }) {
   const resend = useWalletAction("resendTransaction");
+  const stop = useWalletAction("stopTransaction");
   const { label, tone } = STATES[entry.state];
+  const error = resend.error ?? stop.error;
   return (
     <li className="grid gap-1 rounded-lg bg-surface p-3 text-sm/5">
       <div className="flex items-baseline justify-between gap-3">
@@ -85,7 +92,7 @@ function TransactionRow({ entry }: { entry: WalletTransaction }) {
         <p className={`shrink-0 text-xs/4 font-medium ${tone}`}>{label}</p>
       </div>
       <p className="text-xs/4 text-muted-foreground">
-        {entry.origin === "wallet" ? "Wallet" : new URL(entry.origin).host}
+        {siteName(entry.origin)}
         {" · "}
         {new Date(entry.createdAt).toLocaleString()}
       </p>
@@ -96,20 +103,40 @@ function TransactionRow({ entry }: { entry: WalletTransaction }) {
         <CopyButton text={entry.hash} label="Copy transaction hash" />
       </div>
       {entry.note && <p className="text-xs/4 text-foreground">{entry.note}</p>}
-      {resend.error && (
-        <Notice tone="error">{errorMessage(resend.error)}</Notice>
-      )}
-      {entry.resendable && (
-        <div>
+      {error && <Notice tone="error">{errorMessage(error)}</Notice>}
+      {entry.state === "pending" && (
+        <div className="flex gap-2">
+          {entry.resendable && (
+            <Button
+              size="sm"
+              disabled={resend.isPending}
+              aria-label={`Send ${entry.summary} again`}
+              onClick={() => resend.mutate({ hash: entry.hash })}
+            >
+              Send again
+            </Button>
+          )}
           <Button
             size="sm"
-            disabled={resend.isPending}
-            onClick={() => resend.mutate({ hash: entry.hash })}
+            variant="ghost"
+            disabled={stop.isPending}
+            aria-label={`Stop tracking ${entry.summary}`}
+            onClick={() => stop.mutate({ hash: entry.hash })}
           >
-            Send again
+            Stop tracking
           </Button>
         </div>
       )}
     </li>
   );
+}
+
+/** The site's host, or "Wallet" for the wallet's own transactions. */
+function siteName(origin: string): string {
+  if (origin === "wallet") return "Wallet";
+  try {
+    return new URL(origin).host;
+  } catch {
+    return origin;
+  }
 }
