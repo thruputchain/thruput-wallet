@@ -2,8 +2,6 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import {
   addressFromBase58,
   addressToStrkey,
-  bytesEqual,
-  createInvocation,
   deriveEntrypointID,
   formatUnits,
   fromHex0x,
@@ -16,9 +14,11 @@ import {
   type Transaction,
 } from "@thruputchain/client";
 import {
-  decodeDefaultWalletRequests,
+  describeDefaultWalletRequests,
   getEffectiveContractSpec,
   readViews,
+  type WalletMint,
+  type WalletRequestDescription,
 } from "@thruputchain/client/actions";
 import {
   createContractCallDecoder,
@@ -34,10 +34,9 @@ import {
 } from "@thruputchain/client/contracts";
 import { MAX_DEFAULT_WALLET_CALLS } from "@thruputchain/client/provider";
 import {
-  calldata,
-  contractEntrypointID,
-  gasAmount,
+  kAuthTokenMaxLen,
   NATIVE_TOKEN_ADDRESS,
+  type AuthTokenNode,
 } from "@thruputchain/protocol";
 import { NATIVE_DECIMALS } from "@/shared/tokens";
 import type {
@@ -46,11 +45,6 @@ import type {
   TransactionPreview,
   TransactionSummary,
 } from "@/shared/messages";
-import {
-  decodeAuthTokenNode,
-  MAX_PAYLOAD_BYTES,
-  type AuthTokenNode,
-} from "./auth-tokens";
 import type { AccountsModule } from "./accounts";
 import type { NetworksModule } from "./networks";
 import {
@@ -72,7 +66,7 @@ const MAX_ARGUMENTS = 32;
 /** At most this many grant nodes show, over every tree. */
 const MAX_GRANTS = 32;
 /** A full grant payload as hex, with its `0x`. */
-const PAYLOAD_CHARS = 2 + 2 * MAX_PAYLOAD_BYTES;
+const PAYLOAD_CHARS = 2 + 2 * Number(kAuthTokenMaxLen);
 /** At most this many attached code hashes show. */
 const MAX_ATTACHED = 8;
 /** Contracts and tokens that the background remembers, per kind. */
@@ -405,24 +399,32 @@ export function createPreviews({
     // large transaction cannot freeze the window.
     let shownGrants = 0;
     let omittedGrants = 0;
-    const grant = (mint: Mint): GrantPreview | null => {
+    const node = (grant: AuthTokenNode): GrantPreview | null => {
       if (shownGrants >= MAX_GRANTS) {
-        omittedGrants += mint instanceof Uint8Array ? 1 : countNodes(mint);
+        omittedGrants += countNodes(grant);
         return null;
       }
       shownGrants++;
-      if (mint instanceof Uint8Array)
-        return {
-          consumer: null,
-          consumerName: null,
-          payload: formatBytes(mint, limits),
-          children: [],
-        };
       return {
-        consumer: addressToStrkey(mint.consumer as ContractAddress),
-        consumerName: label(mint.consumer as ContractAddress) ?? null,
-        payload: formatBytes(mint.payload, limits, PAYLOAD_CHARS),
-        children: mint.children.map(grant).filter((child) => child !== null),
+        consumer: addressToStrkey(grant.consumer_address),
+        consumerName: label(grant.consumer_address) ?? null,
+        payload: formatBytes(grant.payload, limits, PAYLOAD_CHARS),
+        children: grant.child_nodes.map(node).filter((child) => child !== null),
+      };
+    };
+    // A grant that the wallet cannot read still shows, with its bytes.
+    const grant = (mint: WalletMint): GrantPreview | null => {
+      if (mint.kind === "decoded") return node(mint.node);
+      if (shownGrants >= MAX_GRANTS) {
+        omittedGrants += 1;
+        return null;
+      }
+      shownGrants++;
+      return {
+        consumer: null,
+        consumerName: null,
+        payload: formatBytes(mint.bytes, limits),
+        children: [],
       };
     };
     const grants = (unwrapped?.mints ?? [])
@@ -543,17 +545,12 @@ function describeCall(call: CallPreview): string {
 
 /** The nodes in a grant tree. */
 function countNodes(node: AuthTokenNode): number {
-  return 1 + node.children.reduce((sum, child) => sum + countNodes(child), 0);
+  return (
+    1 + node.child_nodes.reduce((sum, child) => sum + countNodes(child), 0)
+  );
 }
 
-/** A call inside a DefaultWallet root, and the auth tokens it gets. */
-interface WalletCall {
-  invocation: Invocation;
-  tokens: string[];
-}
-
-type TokenRef =
-  DefaultWallet.v0_1.ExecuteArgs["calls"][number]["tokens"][number];
+type TokenRef = WalletRequestDescription["calls"][number]["tokens"][number];
 
 /** A token reference in words, such as "Grant 1". */
 function tokenLabel(ref: TokenRef): string {
@@ -562,64 +559,41 @@ function tokenLabel(ref: TokenRef): string {
     : `Token ${ref.value.index + 1n} from call ${ref.value.call + 1n}`;
 }
 
-/** A mint: its decoded node, or its raw bytes if the wallet cannot read it. */
-export type Mint = AuthTokenNode | Uint8Array;
-
 /**
- * The calls inside a DefaultWallet root, or null if the wallet cannot read
- * it. The SDK's `decodeDefaultWalletRequests` refuses an `execute` that
- * mints or forwards auth tokens, so `execute` is decoded with the wallet's
- * binding here, to show those tokens too. GH-758 asks the SDK to describe
- * them, so that this mapping can go.
+ * The calls and grants inside a DefaultWallet root, as the SDK describes
+ * them, or null if the wallet cannot read it.
  */
 function walletRequests(root: Invocation): {
   action: "execute" | "deploy";
-  calls: WalletCall[];
+  calls: { invocation: Invocation; tokens: string[] }[];
   deployment: TransactionPreview["deployment"];
-  mints: Mint[];
+  mints: WalletMint[];
 } | null {
   try {
-    const execute = DefaultWallet.v0_1.execute;
-    if (bytesEqual(root.entrypoint, execute.entrypoint)) {
-      const { mints, calls } = execute.decodeArgs(root.calldata);
+    const described = describeDefaultWalletRequests(root);
+    if (!described) return null;
+    const calls = described.calls.map(({ invocation, tokens }) => ({
+      invocation,
+      tokens: tokens.map(tokenLabel),
+    }));
+    if (described.wrapper === "DefaultWallet.execute")
       return {
         action: "execute",
-        calls: calls.map((call) => ({
-          invocation: createInvocation({
-            invoked_address: call.target,
-            entrypoint: contractEntrypointID(call.entrypoint),
-            gas_limit: gasAmount(call.gas_limit),
-            calldata: calldata(call.calldata),
-          }),
-          tokens: call.tokens.map(tokenLabel),
-        })),
+        calls,
         deployment: null,
-        // A grant that the wallet cannot read still shows, with its bytes.
-        mints: mints.map((bytes) => {
-          try {
-            return decodeAuthTokenNode(bytes);
-          } catch {
-            return bytes;
-          }
-        }),
+        mints: described.mints,
       };
-    }
-    const requests = decodeDefaultWalletRequests(root);
-    if (requests?.wrapper !== "DefaultWallet.deploy") return null;
     const { contractHash, amount } = DefaultWallet.v0_1.deploy.decodeArgs(
       root.calldata,
     );
     return {
       action: "deploy",
-      calls: requests.requestedCalls.map((invocation) => ({
-        invocation,
-        tokens: [],
-      })),
+      calls,
       deployment: {
         codeHash: toBase58(contractHash),
         funding: `${formatUnits(amount, NATIVE_DECIMALS)} ${NATIVE_SYMBOL}`,
       },
-      mints: [],
+      mints: described.mints,
     };
   } catch {
     return null;
