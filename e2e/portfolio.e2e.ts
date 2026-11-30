@@ -320,4 +320,18 @@ describe(`portfolio and sends (${BROWSER})`, () => {
     );
     await wallet.click("Home");
   });
+
+  it("shows base58 addresses, and Z StrKeys in Stellar mode", async () => {
+    const { wallet, account } = setup;
+    const strkey = addressToStrkey(addressFromBase58(account.address));
+    await wallet.click("Receive");
+    await waitForText(wallet, "receive-address", account.address);
+
+    await callWallet(wallet, "setStellarMode", { enabled: true });
+    await waitForText(wallet, "receive-address", strkey);
+
+    await callWallet(wallet, "setStellarMode", { enabled: false });
+    await waitForText(wallet, "receive-address", account.address);
+    await wallet.click("Back");
+  });
 });

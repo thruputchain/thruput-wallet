@@ -2,9 +2,10 @@ import type { ReactNode } from "react";
 import { formatUnits } from "@thruputchain/client";
 import type { TransactionSummary } from "@/shared/messages";
 import { NATIVE_DECIMALS } from "@/shared/tokens";
-import { displayAddress, expiresIn, formatCount, shorten } from "../format";
+import { expiresIn, formatCount, shorten } from "../format";
 import { Notice } from "./Notice";
 import { TransactionPreview } from "./TransactionPreview";
+import { useShowAddress } from "../wallet";
 
 /** Whether the network would drop the transaction for lack of free balance. */
 function exceedsFreeBalance({
@@ -26,6 +27,7 @@ export function TransactionReview({
   transaction: TransactionSummary;
   account: { name: string | undefined; address: string };
 }) {
+  const show = useShowAddress();
   return (
     <>
       {transaction.freeBalance === null ? (
@@ -47,7 +49,7 @@ export function TransactionReview({
             {account.name ?? "Unknown account"}
           </span>{" "}
           <span className="font-mono text-muted-foreground">
-            {shorten(displayAddress(account.address))}
+            {shorten(show(account.address))}
           </span>
         </Detail>
         <Detail

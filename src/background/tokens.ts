@@ -129,7 +129,7 @@ export function createTokens({ store, networks }: TokensOptions) {
   return {
     list,
 
-    /** Track a token by its contract address: base58 or a Z StrKey. */
+    /** Track a token by its contract address: base58, or a Z StrKey. */
     async add(
       input: string,
       assertCurrent: () => void = () => {},
@@ -140,7 +140,7 @@ export function createTokens({ store, networks }: TokensOptions) {
       } catch {
         throw new WalletError(
           "invalidInput",
-          "Enter a contract address that starts with Z, or a base58 address",
+          "Enter a base58 contract address, or a Stellar address that starts with Z",
         );
       }
       const base58 = toBase58(address);

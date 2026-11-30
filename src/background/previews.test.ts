@@ -129,9 +129,11 @@ beforeEach(() => {
 function setup({
   client = async () => ({}) as CoreThruputClient,
   timeoutMs,
+  showAddress,
 }: {
   client?: () => Promise<CoreThruputClient>;
   timeoutMs?: number;
+  showAddress?: (address: ContractAddress) => string;
 } = {}) {
   return createPreviews({
     networks: {
@@ -142,6 +144,7 @@ function setup({
       list: () => [{ address: toBase58(ME), name: "Main" }],
     } as unknown as AccountsModule,
     ...(timeoutMs !== undefined && { timeoutMs }),
+    ...(showAddress && { showAddress }),
   });
 }
 
@@ -186,7 +189,8 @@ function transaction(
   });
 }
 
-const strkey = (address: ContractAddress) => addressToStrkey(address);
+/** Addresses show as base58 unless Stellar mode is on. */
+const shown = (address: ContractAddress) => toBase58(address);
 
 /** A wallet call that mints `mints` and makes `calls` with their tokens. */
 function executeWithGrants(
@@ -226,7 +230,7 @@ describe("previews", () => {
     expect(preview).toMatchObject({ action: "execute", omitted: 0 });
     expect(preview.calls).toEqual([
       {
-        contract: strkey(VOTING_ADDRESS),
+        contract: shown(VOTING_ADDRESS),
         contractName: null,
         source: "spec",
         method: "Voting.create_poll",
@@ -258,7 +262,7 @@ describe("previews", () => {
       source: "builtin",
       method: "ERC20.transfer",
       arguments: [
-        { name: "receiver", value: `${strkey(ME)} (Main)` },
+        { name: "receiver", value: `${shown(ME)} (Main)` },
         { name: "amount", value: "2.5 native tokens" },
       ],
     });
@@ -267,6 +271,25 @@ describe("previews", () => {
       expect.objectContaining({ address: NATIVE_TOKEN_ADDRESS }),
       expect.anything(),
     );
+  });
+
+  it("writes addresses in decoded values in Stellar mode, and keeps fields base58", async () => {
+    const preview = await setup({ showAddress: addressToStrkey }).describe(
+      transaction([
+        ERC20.v0_1.transfer.invocation(NATIVE_TOKEN_ADDRESS, G, {
+          receiver: ME,
+          amount: 25_000_000n,
+        }),
+      ]),
+    );
+    expect(preview.calls[0]).toMatchObject({
+      // The UI formats the field; the background writes the text.
+      contract: toBase58(NATIVE_TOKEN_ADDRESS),
+      arguments: [
+        { name: "receiver", value: `${addressToStrkey(ME)} (Main)` },
+        expect.anything(),
+      ],
+    });
   });
 
   it("shows token amounts with the token's symbol and decimals", async () => {
@@ -279,7 +302,7 @@ describe("previews", () => {
       ]),
     );
     expect(preview.calls[0]!.arguments).toEqual([
-      { name: "spender", value: strkey(VOTING_ADDRESS) },
+      { name: "spender", value: shown(VOTING_ADDRESS) },
       { name: "difference", value: "2.5 tUSDC" },
     ]);
   });
@@ -720,12 +743,12 @@ describe("previews", () => {
       omittedGrants: 0,
       grants: [
         {
-          consumer: strkey(VOTING_ADDRESS),
+          consumer: shown(VOTING_ADDRESS),
           consumerName: null,
           payload: "0xab",
           children: [
             {
-              consumer: strkey(ME),
+              consumer: shown(ME),
               consumerName: "Main",
               payload: "0x",
               children: [],

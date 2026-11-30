@@ -5,6 +5,7 @@ import type {
 } from "@/shared/messages";
 import { formatCount, shorten } from "../format";
 import { Notice } from "./Notice";
+import { useShowAddress } from "../wallet";
 
 const SOURCES: Record<CallPreview["source"], string> = {
   spec: "On-chain spec",
@@ -107,6 +108,7 @@ export function TransactionPreview({ preview }: { preview: Preview }) {
 }
 
 function Call({ call }: { call: CallPreview }) {
+  const show = useShowAddress();
   return (
     <li className="grid gap-2 rounded-lg bg-surface p-3 text-sm/5">
       <div className="flex items-baseline justify-between gap-3">
@@ -124,7 +126,7 @@ function Call({ call }: { call: CallPreview }) {
           Contract{call.contractName && ` · ${call.contractName}`}
         </p>
         <p className="font-mono text-xs/4 break-all text-foreground">
-          {call.contract}
+          {show(call.contract)}
         </p>
         <p className="text-xs/4 text-muted-foreground">
           Compute limit {formatCount(call.computeLimit)}
@@ -163,6 +165,7 @@ function Call({ call }: { call: CallPreview }) {
 }
 
 function Grant({ grant, label }: { grant: GrantPreview; label: string }) {
+  const show = useShowAddress();
   return (
     <li className="grid gap-1 rounded-lg bg-surface p-3 text-sm/5">
       <p className="font-medium text-foreground">{label}</p>
@@ -176,7 +179,7 @@ function Grant({ grant, label }: { grant: GrantPreview; label: string }) {
             For contract{grant.consumerName && ` · ${grant.consumerName}`}
           </p>
           <p className="font-mono text-xs/4 break-all text-foreground">
-            {grant.consumer}
+            {show(grant.consumer)}
           </p>
         </>
       )}

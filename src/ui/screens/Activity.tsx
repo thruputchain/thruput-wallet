@@ -17,7 +17,12 @@ import { Notice } from "../components/Notice";
 import { TransactionPreview } from "../components/TransactionPreview";
 import { explorerLink, formatCount, shorten } from "../format";
 import { mergeHistory } from "../history";
-import { errorMessage, useLoadedState, useWalletAction } from "../wallet";
+import {
+  errorMessage,
+  useLoadedState,
+  useShowAddress,
+  useWalletAction,
+} from "../wallet";
 
 const STATES: Record<TransactionState, { label: string; tone: string }> = {
   pending: { label: "Pending", tone: "text-muted-foreground" },
@@ -317,6 +322,7 @@ function History({
 }
 
 function HistoryRow({ item }: { item: HistoryItem }) {
+  const show = useShowAddress();
   const state = useLoadedState();
   const explorer = state.network.explorerUrl;
   const title = item.kind === "sent" ? item.summary : `Received ${item.amount}`;
@@ -337,13 +343,13 @@ function HistoryRow({ item }: { item: HistoryItem }) {
           From{" "}
           {explorer ? (
             <ExplorerLink
-              href={explorerLink(explorer, `/address/${item.fromAddress}`)}
+              href={explorerLink(explorer, `/address/${item.from}`)}
             >
-              <span className="font-mono">{shorten(item.from)}</span>
+              <span className="font-mono">{shorten(show(item.from))}</span>
             </ExplorerLink>
           ) : (
             <span className="font-mono text-foreground">
-              {shorten(item.from)}
+              {shorten(show(item.from))}
             </span>
           )}
         </p>

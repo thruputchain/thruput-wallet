@@ -17,9 +17,14 @@ import { TextField } from "../components/Field";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
 import { QrCode } from "../components/QrCode";
-import { displayAddress, shorten } from "../format";
+import { addressPlaceholder, shorten } from "../format";
 import { usePortfolio } from "../portfolio";
-import { errorMessage, useLoadedState, useWalletAction } from "../wallet";
+import {
+  errorMessage,
+  useLoadedState,
+  useShowAddress,
+  useWalletAction,
+} from "../wallet";
 import { Send } from "./Send";
 
 type View = "portfolio" | "send" | "receive" | "addToken";
@@ -117,6 +122,7 @@ function Balances({
   onAdd: () => void;
   onRemoved: () => void;
 }) {
+  const show = useShowAddress();
   const remove = useWalletAction("removeToken");
   return (
     <div className="grid gap-2">
@@ -140,7 +146,7 @@ function Balances({
           <BalanceRow
             key={token.address}
             symbol={token.symbol}
-            detail={`${token.name ?? shorten(displayAddress(token.address))} · Unverified`}
+            detail={`${token.name ?? shorten(show(token.address))} · Unverified`}
             amount={amount(token.balance, token.decimals)}
             testId={`balance-${token.address}`}
             action={
@@ -267,6 +273,7 @@ function Faucet({ unfinished }: { unfinished: boolean }) {
 }
 
 function Receive({ onBack }: { onBack: () => void }) {
+  const show = useShowAddress();
   const state = useLoadedState();
   const account = state.accounts.find(
     (entry) => entry.id === state.selectedAccountId,
@@ -279,22 +286,19 @@ function Receive({ onBack }: { onBack: () => void }) {
       onBack={onBack}
     >
       <div className="grid justify-items-center gap-4">
-        <QrCode text={displayAddress(account.address)} />
+        <QrCode text={show(account.address)} />
       </div>
       <p
         className="font-mono text-sm/5 break-all text-foreground"
         data-testid="receive-address"
       >
-        {displayAddress(account.address)}
+        {show(account.address)}
       </p>
       <div>
-        <CopyButton
-          text={displayAddress(account.address)}
-          label="Copy address"
-        />
+        <CopyButton text={show(account.address)} label="Copy address" />
       </div>
       <Notice>
-        Use this address only on Thruput networks. The same Z address works on
+        Use this address only on Thruput networks. The same address works on
         every Thruput network.
       </Notice>
     </Page>
@@ -302,6 +306,7 @@ function Receive({ onBack }: { onBack: () => void }) {
 }
 
 function AddToken({ onBack }: { onBack: () => void }) {
+  const { stellarMode } = useLoadedState();
   const add = useWalletAction("addToken");
   const [address, setAddress] = useState("");
   function submit(event: FormEvent) {
@@ -320,7 +325,7 @@ function AddToken({ onBack }: { onBack: () => void }) {
           name="address"
           spellCheck={false}
           autoCapitalize="none"
-          placeholder="Z…"
+          placeholder={addressPlaceholder(stellarMode)}
           value={address}
           error={add.error ? errorMessage(add.error) : undefined}
           onChange={(event) => {

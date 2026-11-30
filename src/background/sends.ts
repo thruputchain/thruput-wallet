@@ -1,6 +1,5 @@
 import {
   addressFromBase58,
-  addressToStrkey,
   createPubkeyAccount,
   defaultWalletAdapter,
   Ed25519Signer,
@@ -130,7 +129,7 @@ export function createSends({
       } catch {
         throw new WalletError(
           "invalidInput",
-          "Enter an address that starts with Z, or a base58 address",
+          "Enter a base58 address, or a Stellar address that starts with Z",
         );
       }
       const { client, network } = await networks.connect();
@@ -277,7 +276,7 @@ export function createSends({
       };
       return {
         id: prepared.id,
-        recipient: addressToStrkey(recipient),
+        recipient: toBase58(recipient),
         amount: show(amount),
         token: native ? null : token.address,
         account: account.address,

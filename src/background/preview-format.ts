@@ -1,4 +1,4 @@
-import { addressToStrkey, type ContractAddress } from "@thruputchain/client";
+import type { ContractAddress } from "@thruputchain/client";
 import {
   ContractTypeDefKind,
   ContractTypeKind,
@@ -125,13 +125,15 @@ export interface FormatContext {
   definitions: ReadonlyMap<string, ContractTypeDef>;
   /** A known name for an address, such as an account name. */
   label: (address: ContractAddress) => string | undefined;
+  /** An address as the user sees it. */
+  address: (address: ContractAddress) => string;
 }
 
-/** A decoded value as text. Addresses show as Z StrKeys, with known names. */
+/** A decoded value as text. Addresses show with their known names. */
 export function formatValue(
   value: unknown,
   type: ContractType | undefined,
-  { limits, definitions, label }: FormatContext,
+  { limits, definitions, label, address: show }: FormatContext,
 ): string {
   return limits.render((emit) => {
     const visit = (
@@ -155,7 +157,7 @@ export function formatValue(
       if (item instanceof Uint8Array) {
         if (ty?.v === ContractTypeKind.Address) {
           const address = item as ContractAddress;
-          emit(addressToStrkey(address));
+          emit(show(address));
           const name = label(address);
           if (name) emit(` (${name})`);
         } else emitHex(item, emit);

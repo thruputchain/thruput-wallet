@@ -49,6 +49,8 @@ export interface WalletState {
   hasVault: boolean;
   locked: boolean;
   autoLockMinutes: AutoLockMinutes;
+  /** Whether addresses show as Stellar Z StrKeys instead of base58. */
+  stellarMode: boolean;
   /** All accounts, including hidden ones. Empty while locked. */
   accounts: WalletAccount[];
   selectedAccountId: string | null;
@@ -62,6 +64,7 @@ export interface OperationOutputs {
   getState: WalletState;
   lock: WalletState;
   setAutoLock: WalletState;
+  setStellarMode: WalletState;
   generateMnemonic: { mnemonic: string };
   createWallet: WalletState;
   unlock: WalletState;
@@ -146,7 +149,7 @@ export interface SendRequest {
 /** A transfer that waits for the user to confirm it. */
 export interface PreparedSend {
   id: string;
-  /** The recipient as a Z StrKey. */
+  /** The recipient, base58. */
   recipient: string;
   /** The amount with its symbol, such as "1.5 tUSDC". */
   amount: string;
@@ -213,10 +216,8 @@ export type HistoryItem = {
       sequence: number;
       /** The amount with its symbol, such as "1.5 tUSDC". */
       amount: string;
-      /** The sender as a Z StrKey. */
+      /** The sender, base58. */
       from: string;
-      /** The sender, base58, for explorer links. */
-      fromAddress: string;
     }
 );
 
@@ -336,7 +337,7 @@ export interface TransactionPreview {
 
 /** One call, decoded when the wallet knows the contract's interface. */
 export interface CallPreview {
-  /** The contract address as a Z StrKey. */
+  /** The contract address, base58. */
   contract: string;
   /** A known name for the contract, such as "Native token". */
   contractName: string | null;
@@ -359,7 +360,7 @@ export interface CallPreview {
 /** An auth token that the wallet mints in the account's name. */
 export interface GrantPreview {
   /**
-   * The contract that may use the grant, as a Z StrKey. Null when the wallet
+   * The contract that may use the grant, base58. Null when the wallet
    * cannot read the grant; `payload` then holds its raw bytes.
    */
   consumer: string | null;
@@ -398,6 +399,7 @@ export const operations = {
   setAutoLock: v.strictObject({
     minutes: v.picklist(AUTO_LOCK_MINUTES),
   }),
+  setStellarMode: v.strictObject({ enabled: v.boolean() }),
   generateMnemonic: v.undefined(),
   createWallet: v.strictObject({ mnemonic: text(1024), password }),
   unlock: v.strictObject({ password }),

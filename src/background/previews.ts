@@ -1,7 +1,6 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import {
   addressFromBase58,
-  addressToStrkey,
   deriveEntrypointID,
   formatUnits,
   fromHex0x,
@@ -162,6 +161,8 @@ const UNREADABLE: TransactionPreview = {
 export interface PreviewsOptions {
   networks: NetworksModule;
   accounts: AccountsModule;
+  /** An address in decoded values, as the user sees it. Base58 by default. */
+  showAddress?: (address: ContractAddress) => string;
   timeoutMs?: number;
   /** How long to wait for the free balance that a summary shows. */
   balanceTimeoutMs?: number;
@@ -181,6 +182,7 @@ export function createPreviews({
   accounts,
   timeoutMs = PREVIEW_TIMEOUT_MS,
   balanceTimeoutMs = BALANCE_TIMEOUT_MS,
+  showAddress = toBase58,
 }: PreviewsOptions) {
   const contracts = new Map<string, Promise<Contract>>();
   const tokens = new Map<string, Promise<Token | null>>();
@@ -325,7 +327,7 @@ export function createPreviews({
     ): Promise<CallPreview> => {
       const contract = await read(call.invoked_address, context);
       const view: CallPreview = {
-        contract: addressToStrkey(call.invoked_address),
+        contract: toBase58(call.invoked_address),
         contractName: label(call.invoked_address) ?? null,
         source: "none",
         method: null,
@@ -372,6 +374,7 @@ export function createPreviews({
                   limits,
                   definitions: contract.definitions,
                   label,
+                  address: showAddress,
                 }),
         };
       });
@@ -406,7 +409,7 @@ export function createPreviews({
       }
       shownGrants++;
       return {
-        consumer: addressToStrkey(grant.consumer_address),
+        consumer: toBase58(grant.consumer_address),
         consumerName: label(grant.consumer_address) ?? null,
         payload: formatBytes(grant.payload, limits, PAYLOAD_CHARS),
         children: grant.child_nodes.map(node).filter((child) => child !== null),

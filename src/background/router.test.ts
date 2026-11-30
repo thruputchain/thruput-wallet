@@ -17,6 +17,7 @@ const state: WalletState = {
   hasVault: false,
   locked: true,
   autoLockMinutes: 15,
+  stellarMode: false,
   accounts: [],
   selectedAccountId: null,
   network: {

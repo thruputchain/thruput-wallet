@@ -1,4 +1,6 @@
+import type { ContractAddress } from "@thruputchain/client";
 import { browser } from "wxt/browser";
+import { formatAddress } from "@/shared/addresses";
 import { serializeError } from "@/shared/errors";
 import {
   createWalletEvent,
@@ -46,10 +48,14 @@ export function startBackground() {
   const connections = createConnections({ store });
   const approvals = createApprovals();
   const signatures = createSignedApprovals({ store });
-  const previews = createPreviews({ networks, accounts });
+  // Addresses in text that the background writes follow Stellar mode.
+  const showAddress = (address: ContractAddress) =>
+    formatAddress(address, settings.get().stellarMode);
+  const previews = createPreviews({ networks, accounts, showAddress });
   const tokens = createTokens({ store, networks });
   const airdrops = createAirdrops({ store, networks });
   const transactions = createTransactions({
+    showAddress,
     store,
     networks,
     onChange: broadcast,
