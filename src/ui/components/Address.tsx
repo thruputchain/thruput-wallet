@@ -1,8 +1,8 @@
 import { CheckIcon, Square2StackIcon } from "@heroicons/react/16/solid";
 import { useEffect, useState } from "react";
 import { shorten } from "../format";
-import { Button, IconButton } from "./Button";
 import { useShowAddress } from "../wallet";
+import { Button, IconButton } from "./Button";
 
 /** Copy text, and report success for a moment. */
 export function useCopy() {
@@ -46,7 +46,7 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
  */
 export function Address({ address }: { address: string }) {
   const show = useShowAddress();
-  const strkey = show(address);
+  const text = show(address);
   const [full, setFull] = useState(false);
   return (
     <div className="grid gap-1">
@@ -54,9 +54,9 @@ export function Address({ address }: { address: string }) {
         <p
           className={`min-w-0 font-mono text-sm/5 text-foreground ${full ? "break-all" : "truncate"}`}
         >
-          {full ? strkey : shorten(strkey)}
+          {full ? text : shorten(text)}
         </p>
-        <CopyButton text={strkey} label="Copy address" />
+        <CopyButton text={text} label="Copy address" />
       </div>
       <div>
         <Button

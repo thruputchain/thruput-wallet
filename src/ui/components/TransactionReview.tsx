@@ -3,9 +3,9 @@ import { formatUnits } from "@thruputchain/client";
 import type { TransactionSummary } from "@/shared/messages";
 import { NATIVE_DECIMALS } from "@/shared/tokens";
 import { expiresIn, formatCount, shorten } from "../format";
+import { useShowAddress } from "../wallet";
 import { Notice } from "./Notice";
 import { TransactionPreview } from "./TransactionPreview";
-import { useShowAddress } from "../wallet";
 
 /** Whether the network would drop the transaction for lack of free balance. */
 function exceedsFreeBalance({

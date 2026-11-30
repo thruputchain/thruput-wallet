@@ -4,8 +4,8 @@ import type {
   TransactionPreview as Preview,
 } from "@/shared/messages";
 import { formatCount, shorten } from "../format";
-import { Notice } from "./Notice";
 import { useShowAddress } from "../wallet";
+import { Notice } from "./Notice";
 
 const SOURCES: Record<CallPreview["source"], string> = {
   spec: "On-chain spec",

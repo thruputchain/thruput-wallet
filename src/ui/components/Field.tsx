@@ -269,23 +269,21 @@ export function Switch({
   label,
   description,
   checked,
-  disabled,
   onChange,
 }: {
   label: string;
   description?: ReactNode;
   checked: boolean;
-  disabled?: boolean;
   onChange: (checked: boolean) => void;
 }) {
-  const labelId = useId();
+  const id = useId();
   const descriptionId = useId();
   return (
     <div className="flex items-start justify-between gap-4">
       <div className="grid gap-0.5 text-sm/5">
-        <span id={labelId} className="font-medium text-foreground">
+        <label htmlFor={id} className="font-medium text-foreground">
           {label}
-        </span>
+        </label>
         {description && (
           <span id={descriptionId} className="text-muted-foreground">
             {description}
@@ -293,18 +291,17 @@ export function Switch({
         )}
       </div>
       <button
+        id={id}
         type="button"
         role="switch"
         aria-checked={checked}
-        aria-labelledby={labelId}
         aria-describedby={description ? descriptionId : undefined}
-        disabled={disabled}
         onClick={() => onChange(!checked)}
-        className="group mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-line bg-surface-hover p-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50 aria-checked:border-primary aria-checked:bg-primary"
+        className="group mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-line bg-surface-hover p-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 aria-checked:border-primary aria-checked:bg-primary forced-colors:border-[ButtonText]"
       >
         <span
           aria-hidden="true"
-          className="size-3.5 rounded-full bg-muted-foreground transition-transform group-aria-checked:translate-x-4 group-aria-checked:bg-primary-foreground motion-reduce:transition-none"
+          className="size-3.5 rounded-full bg-muted-foreground transition-transform group-aria-checked:translate-x-4 group-aria-checked:bg-primary-foreground motion-reduce:transition-none forced-colors:bg-[ButtonText]"
         />
       </button>
     </div>

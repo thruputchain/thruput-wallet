@@ -81,7 +81,10 @@ export interface TransactionsOptions {
   now?: () => number;
   /** Schedule the next check. Tests replace this. */
   schedule?: (check: () => void, ms: number) => void;
-  /** An address in notes, as the user sees it. Base58 by default. */
+  /**
+   * An address in notes, as the user sees it. Base58 by default. A pending
+   * record's note follows a Stellar mode change at its next check.
+   */
   showAddress?: (address: ContractAddress) => string;
 }
 

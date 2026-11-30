@@ -125,7 +125,10 @@ export interface FormatContext {
   definitions: ReadonlyMap<string, ContractTypeDef>;
   /** A known name for an address, such as an account name. */
   label: (address: ContractAddress) => string | undefined;
-  /** An address as the user sees it. */
+  /**
+   * An address as the user sees it. The text is written when the preview is
+   * built, so an open approval keeps its form if Stellar mode changes.
+   */
   address: (address: ContractAddress) => string;
 }
 

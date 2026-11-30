@@ -92,7 +92,6 @@ function Menu({ go }: { go: Navigate }) {
         label="Stellar mode"
         description="Show addresses as Stellar addresses that start with Z, instead of base58. You can enter either form in both modes."
         checked={state.stellarMode}
-        disabled={setStellarMode.isPending}
         onChange={(enabled) => setStellarMode.mutate({ enabled })}
       />
       {setStellarMode.error && (

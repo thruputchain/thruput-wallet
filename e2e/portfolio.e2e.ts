@@ -197,6 +197,12 @@ describe(`portfolio and sends (${BROWSER})`, () => {
       "the review",
       { context: () => setup.wallet.bodyText() },
     );
+    // Entered as a Z StrKey, shown as base58: Stellar mode is off.
+    await waitForText(
+      setup.wallet,
+      "send-recipient",
+      toBase58(other.account.address),
+    );
     await send();
     await waitFor(
       async () =>

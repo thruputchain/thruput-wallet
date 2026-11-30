@@ -14,8 +14,8 @@ import {
   type OperationOutputs,
   type WalletState,
 } from "@/shared/messages";
-import { displayAddress } from "./format";
 import { callWallet } from "@/shared/wallet";
+import { displayAddress } from "./format";
 
 export const stateKey = ["wallet", "state"] as const;
 
