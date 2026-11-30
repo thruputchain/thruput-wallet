@@ -45,6 +45,7 @@ export function createHandlers({
     hasVault: accounts.hasVault(),
     locked: !session.isUnlocked(),
     autoLockMinutes: settings.get().autoLockMinutes,
+    stellarMode: settings.get().stellarMode,
     accounts: accounts.list(),
     selectedAccountId: accounts.selectedId(),
     network: networks.selected(),
@@ -75,6 +76,7 @@ export function createHandlers({
       await settings.setAutoLock(minutes);
       await session.restartTimer();
     }),
+    setStellarMode: andState(({ enabled }) => settings.setStellarMode(enabled)),
     generateMnemonic: async () => ({ mnemonic: accounts.generateMnemonic() }),
     createWallet: andState(({ mnemonic, password }) =>
       accounts.create(mnemonic, password),

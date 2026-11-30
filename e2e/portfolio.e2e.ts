@@ -197,6 +197,12 @@ describe(`portfolio and sends (${BROWSER})`, () => {
       "the review",
       { context: () => setup.wallet.bodyText() },
     );
+    // Entered as a Z StrKey, shown as base58: Stellar mode is off.
+    await waitForText(
+      setup.wallet,
+      "send-recipient",
+      toBase58(other.account.address),
+    );
     await send();
     await waitFor(
       async () =>
@@ -319,5 +325,19 @@ describe(`portfolio and sends (${BROWSER})`, () => {
       { context: () => wallet.bodyText() },
     );
     await wallet.click("Home");
+  });
+
+  it("shows base58 addresses, and Z StrKeys in Stellar mode", async () => {
+    const { wallet, account } = setup;
+    const strkey = addressToStrkey(addressFromBase58(account.address));
+    await wallet.click("Receive");
+    await waitForText(wallet, "receive-address", account.address);
+
+    await callWallet(wallet, "setStellarMode", { enabled: true });
+    await waitForText(wallet, "receive-address", strkey);
+
+    await callWallet(wallet, "setStellarMode", { enabled: false });
+    await waitForText(wallet, "receive-address", account.address);
+    await wallet.click("Back");
   });
 });

@@ -72,7 +72,7 @@ describe("tokens", () => {
     [
       "an address that does not parse",
       "not-an-address",
-      "Enter a contract address",
+      "Enter a base58 contract address",
     ],
     ["the native token", toBase58(NATIVE_TOKEN_ADDRESS), "always shown"],
   ])("refuses %s", async (_, input, message) => {

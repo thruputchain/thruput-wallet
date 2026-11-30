@@ -1,5 +1,4 @@
 import {
-  addressToStrkey,
   assertTransactionSuccess,
   hashFromBase58,
   hashSignedTransaction,
@@ -82,6 +81,11 @@ export interface TransactionsOptions {
   now?: () => number;
   /** Schedule the next check. Tests replace this. */
   schedule?: (check: () => void, ms: number) => void;
+  /**
+   * An address in notes, as the user sees it. Base58 by default. A pending
+   * record's note follows a Stellar mode change at its next check.
+   */
+  showAddress?: (address: ContractAddress) => string;
 }
 
 const NOTES = {
@@ -112,6 +116,7 @@ export function createTransactions({
   onChange = () => {},
   now = Date.now,
   schedule = (check, ms) => void setTimeout(check, ms),
+  showAddress = toBase58,
 }: TransactionsOptions) {
   const item = store.item<TransactionRecord[]>("local", "transactions", []);
   let checking: Promise<void> | null = null;
@@ -229,7 +234,8 @@ export function createTransactions({
     }
     // A missing storage deposit is the usual reason a block excludes a
     // transaction. Say whose deposit it is.
-    const note = depositNote(status) ?? (record.dropped ? null : record.note);
+    const note =
+      depositNote(status, showAddress) ?? (record.dropped ? null : record.note);
     if (record.dropped || note !== record.note)
       await patch(record.hash, () => ({ dropped: false, note }));
     if (kind === "retry" && now() >= record.nextSendAt)
@@ -567,7 +573,10 @@ export function sendFailureMessage(error: unknown): string {
  * A note when the node excluded a transaction because an address could not
  * pay a storage deposit, or null.
  */
-function depositNote(status: RpcTransactionStatus): string | null {
+function depositNote(
+  status: RpcTransactionStatus,
+  showAddress: (address: ContractAddress) => string,
+): string | null {
   const failure =
     "status" in status && status.status === "recentFailure"
       ? status.cause
@@ -581,7 +590,7 @@ function depositNote(status: RpcTransactionStatus): string | null {
     failure.conflict.code !== "insufficientFunds"
   )
     return null;
-  return `A block left this transaction out: ${addressToStrkey(failure.conflict.address as ContractAddress)} lacks the native tokens for a storage deposit.`;
+  return `A block left this transaction out: ${showAddress(failure.conflict.address as ContractAddress)} lacks the native tokens for a storage deposit.`;
 }
 
 /** A receipt's final state. A value this client does not know is `unknown`. */

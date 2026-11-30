@@ -140,7 +140,8 @@ describe("sends", () => {
       native("1.5", addressToStrkey(addressFromBase58(RECIPIENT))),
     );
     expect(prepared).toMatchObject({
-      recipient: addressToStrkey(addressFromBase58(RECIPIENT)),
+      // Entered as a Z StrKey, returned as base58 for the UI to format.
+      recipient: RECIPIENT,
       amount: "1.5 native tokens",
       notes: [],
       transaction: { computeLimit: SEND_LIMITS.native.root.toString() },
@@ -162,7 +163,11 @@ describe("sends", () => {
   });
 
   it.each([
-    ["an address that does not parse", native("1", "nope"), "Enter an address"],
+    [
+      "an address that does not parse",
+      native("1", "nope"),
+      "Enter a base58 address",
+    ],
     ["too many decimals", native("1.000000001"), "at most 7 decimal places"],
     ["a zero amount", native("0"), "above zero"],
     ["an amount that does not parse", native("one"), "decimal places"],

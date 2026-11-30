@@ -17,6 +17,7 @@ const state: WalletState = {
   hasVault: false,
   locked: true,
   autoLockMinutes: 15,
+  stellarMode: false,
   accounts: [],
   selectedAccountId: null,
   network: {
@@ -142,6 +143,29 @@ describe("router", () => {
       ok: false,
       error: { code: "unknownOperation" },
     });
+  });
+
+  it("sets Stellar mode, and refuses a value that is not a boolean", async () => {
+    const { route, handlers } = setup();
+    expect(
+      await route(
+        createUiRequest("setStellarMode", { enabled: true }),
+        walletPage(),
+      ),
+    ).toMatchObject({ ok: true });
+    expect(handlers.setStellarMode).toHaveBeenCalledWith({ enabled: true });
+    const response = await route(
+      {
+        ...createUiRequest("setStellarMode", { enabled: true }),
+        input: { enabled: "yes" },
+      } as UiRequest,
+      walletPage(),
+    );
+    expect(response).toMatchObject({
+      ok: false,
+      error: { code: "invalidInput" },
+    });
+    expect(handlers.setStellarMode).toHaveBeenCalledOnce();
   });
 
   it.each([{ minutes: 7 }, { minutes: 5, extra: true }, undefined])(

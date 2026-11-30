@@ -1,4 +1,5 @@
 import {
+  addressToStrkey,
   blockHeight,
   createPubkeyAccount,
   defaultWalletAdapter,
@@ -10,6 +11,7 @@ import {
   networkHash,
   toBase58,
   toHex0x,
+  type ContractAddress,
   type CoreThruputClient,
 } from "@thruputchain/client";
 import { ERC20 } from "@thruputchain/client/contracts";
@@ -145,11 +147,14 @@ beforeEach(() => {
 });
 
 /** The module over storage that persists between calls, as after a restart. */
-async function start() {
+async function start({
+  showAddress,
+}: { showAddress?: (address: ContractAddress) => string } = {}) {
   const store = createStore();
   const onChange = vi.fn();
   const schedule = vi.fn();
   const transactions = createTransactions({
+    ...(showAddress && { showAddress }),
     store,
     networks: {
       selected: () => selected,
@@ -500,27 +505,37 @@ describe("transactions", () => {
     ]);
   });
 
-  it("says whose storage deposit is missing when a block leaves a transaction out", async () => {
-    const { transactions } = await start();
-    const { hash } = await transactions.add(entry(await signed()));
-    node.statuses.set(hash, "retry");
-    node.recentFailure = {
-      attemptBlockHeight: 9n,
-      cause: {
-        kind: "dbConflict",
-        conflict: {
-          address: NATIVE_TOKEN_ADDRESS,
-          code: "insufficientFunds",
-          key: new Uint8Array(),
+  it.each([
+    ["base58", undefined, toBase58(NATIVE_TOKEN_ADDRESS)],
+    [
+      "a Z StrKey in Stellar mode",
+      addressToStrkey,
+      addressToStrkey(NATIVE_TOKEN_ADDRESS),
+    ],
+  ] as const)(
+    "says whose storage deposit is missing, as %s",
+    async (_name, showAddress, shown) => {
+      const { transactions } = await start(showAddress ? { showAddress } : {});
+      const { hash } = await transactions.add(entry(await signed()));
+      node.statuses.set(hash, "retry");
+      node.recentFailure = {
+        attemptBlockHeight: 9n,
+        cause: {
+          kind: "dbConflict",
+          conflict: {
+            address: NATIVE_TOKEN_ADDRESS,
+            code: "insufficientFunds",
+            key: new Uint8Array(),
+          },
         },
-      },
-    };
-    await transactions.track();
-    expect(only(transactions)).toMatchObject({
-      state: "pending",
-      note: expect.stringContaining(
-        "lacks the native tokens for a storage deposit",
-      ),
-    });
-  });
+      };
+      await transactions.track();
+      expect(only(transactions)).toMatchObject({
+        state: "pending",
+        note: expect.stringContaining(
+          `${shown} lacks the native tokens for a storage deposit`,
+        ),
+      });
+    },
+  );
 });

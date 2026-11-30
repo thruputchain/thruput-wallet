@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { browser } from "wxt/browser";
 import { LinkRow, Page, RowList } from "../../components/Page";
-import { useLoadedState } from "../../wallet";
+import { Switch } from "../../components/Field";
+import { Notice } from "../../components/Notice";
+import { errorMessage, useLoadedState, useWalletAction } from "../../wallet";
 import { ResetWallet } from "../ResetWallet";
 import { AccountDetail, Accounts, AddAccount, ImportAccount } from "./Accounts";
 import { ConnectedSites } from "./ConnectedSites";
@@ -64,6 +66,7 @@ export function Settings() {
 
 function Menu({ go }: { go: Navigate }) {
   const state = useLoadedState();
+  const setStellarMode = useWalletAction("setStellarMode");
   const visible = state.accounts.filter((account) => !account.hidden).length;
   return (
     <Page title="Settings">
@@ -85,6 +88,15 @@ function Menu({ go }: { go: Navigate }) {
         <LinkRow label="Security" onClick={() => go({ name: "security" })} />
         <LinkRow label="About" onClick={() => go({ name: "about" })} />
       </RowList>
+      <Switch
+        label="Stellar mode"
+        description="Show addresses as Stellar addresses that start with Z, instead of base58. You can enter either form in both modes."
+        checked={state.stellarMode}
+        onChange={(enabled) => setStellarMode.mutate({ enabled })}
+      />
+      {setStellarMode.error && (
+        <Notice tone="error">{errorMessage(setStellarMode.error)}</Notice>
+      )}
     </Page>
   );
 }

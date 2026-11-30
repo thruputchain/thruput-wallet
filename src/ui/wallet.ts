@@ -15,6 +15,7 @@ import {
   type WalletState,
 } from "@/shared/messages";
 import { callWallet } from "@/shared/wallet";
+import { displayAddress } from "./format";
 
 export const stateKey = ["wallet", "state"] as const;
 
@@ -43,6 +44,12 @@ export function useLoadedState(): WalletState {
   const { data } = useWalletState();
   if (!data) throw new Error("Wallet state is not loaded");
   return data;
+}
+
+/** Show a base58 address in the user's address form (Stellar mode). */
+export function useShowAddress(): (base58: string) => string {
+  const { stellarMode } = useLoadedState();
+  return (base58) => displayAddress(base58, stellarMode);
 }
 
 /** Read the state again when the background says it changed. */

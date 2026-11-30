@@ -1,8 +1,14 @@
-import { addressFromBase58, addressToStrkey } from "@thruputchain/client";
+import { addressFromBase58 } from "@thruputchain/client";
+import { formatAddress } from "@/shared/addresses";
 
-/** A base58 account address as the Z StrKey that users see. */
-export function displayAddress(base58: string): string {
-  return addressToStrkey(addressFromBase58(base58));
+/** A base58 address as the user sees it: base58, or a Z StrKey in Stellar mode. */
+export function displayAddress(base58: string, stellarMode: boolean): string {
+  return formatAddress(addressFromBase58(base58), stellarMode);
+}
+
+/** A placeholder for an address input, in the user's address form. */
+export function addressPlaceholder(stellarMode: boolean): string {
+  return stellarMode ? "Z…" : "Base58 address";
 }
 
 /** The first and last characters of a long value, for compact display. */

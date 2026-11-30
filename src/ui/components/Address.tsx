@@ -1,6 +1,7 @@
 import { CheckIcon, Square2StackIcon } from "@heroicons/react/16/solid";
 import { useEffect, useState } from "react";
-import { displayAddress, shorten } from "../format";
+import { shorten } from "../format";
+import { useShowAddress } from "../wallet";
 import { Button, IconButton } from "./Button";
 
 /** Copy text, and report success for a moment. */
@@ -40,11 +41,12 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
 }
 
 /**
- * An account address as a Z StrKey: a short form with copy, and the full
+ * An account address in the user's form: a short form with copy, and the full
  * value on request.
  */
 export function Address({ address }: { address: string }) {
-  const strkey = displayAddress(address);
+  const show = useShowAddress();
+  const text = show(address);
   const [full, setFull] = useState(false);
   return (
     <div className="grid gap-1">
@@ -52,9 +54,9 @@ export function Address({ address }: { address: string }) {
         <p
           className={`min-w-0 font-mono text-sm/5 text-foreground ${full ? "break-all" : "truncate"}`}
         >
-          {full ? strkey : shorten(strkey)}
+          {full ? text : shorten(text)}
         </p>
-        <CopyButton text={strkey} label="Copy address" />
+        <CopyButton text={text} label="Copy address" />
       </div>
       <div>
         <Button

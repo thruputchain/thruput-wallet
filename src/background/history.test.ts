@@ -1,6 +1,5 @@
 import {
   addressFromBase58,
-  addressToStrkey,
   hashFromBase58,
   ThruputError,
   toBase58,
@@ -149,8 +148,7 @@ describe("history", () => {
           blockHeight: "40",
           sequence: 0,
           amount: "1.5 tUSDC",
-          from: addressToStrkey(addressFromBase58(SENDER)),
-          fromAddress: SENDER,
+          from: SENDER,
         },
         {
           source: "sent",

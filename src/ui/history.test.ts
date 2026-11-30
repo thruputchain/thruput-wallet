@@ -18,8 +18,7 @@ const received = (hash: string, height: number): HistoryItem => ({
   blockHeight: String(height),
   sequence: 0,
   amount: "1 tUSDC",
-  from: "Z",
-  fromAddress: "B",
+  from: "B",
 });
 const page = (
   items: HistoryItem[],

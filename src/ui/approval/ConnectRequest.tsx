@@ -4,8 +4,13 @@ import { Button } from "../components/Button";
 import { Checkbox } from "../components/Field";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
-import { displayAddress, shorten } from "../format";
-import { errorMessage, useLoadedState, useWalletAction } from "../wallet";
+import { shorten } from "../format";
+import {
+  errorMessage,
+  useLoadedState,
+  useShowAddress,
+  useWalletAction,
+} from "../wallet";
 import { RejectButton, SiteHeader } from "./shared";
 
 export function ConnectRequest({
@@ -13,6 +18,7 @@ export function ConnectRequest({
 }: {
   approval: ConnectApprovalView;
 }) {
+  const show = useShowAddress();
   const state = useLoadedState();
   const decide = useWalletAction("decideApproval");
   const visible = state.accounts.filter((account) => !account.hidden);
@@ -50,7 +56,7 @@ export function ConnectRequest({
               <span className="grid">
                 <span className="font-medium">{account.name}</span>
                 <span className="font-mono text-muted-foreground">
-                  {shorten(displayAddress(account.address))}
+                  {shorten(show(account.address))}
                 </span>
               </span>
             }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  addressPlaceholder,
   displayAddress,
   expiresIn,
   explorerLink,
@@ -9,10 +10,12 @@ import {
 } from "./format";
 
 describe("format", () => {
-  it("shows an address as a Z StrKey", () => {
-    expect(displayAddress("11111111111111111111111111111111")).toMatch(
-      /^Z[A-Z2-7]{55}$/,
-    );
+  it("shows base58 by default, and a Z StrKey in Stellar mode", () => {
+    const base58 = "BHfqrDnWrT259PjciruPMzWQuHRS8c5ebK34PqpAtLig";
+    expect(displayAddress(base58, false)).toBe(base58);
+    expect(displayAddress(base58, true)).toMatch(/^Z[A-Z2-7]{55}$/);
+    expect(addressPlaceholder(false)).toBe("Base58 address");
+    expect(addressPlaceholder(true)).toBe("Z…");
   });
 
   it("groups the digits of large counts", () => {

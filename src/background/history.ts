@@ -1,6 +1,5 @@
 import {
   addressFromBase58,
-  addressToStrkey,
   formatUnits,
   isThruputError,
   toBase58,
@@ -210,8 +209,7 @@ export function createHistory({ networks, tokens, previews }: HistoryOptions) {
                 blockHeight: entry.blockHeight.toString(),
                 sequence: entry.sequenceNumber,
                 amount: `${formatUnits(entry.fields.amount, token.decimals)} ${token.symbol}`,
-                from: addressToStrkey(entry.topics.from),
-                fromAddress: toBase58(entry.topics.from),
+                from: toBase58(entry.topics.from),
               })),
               nextCursor: result.nextCursor,
               oldestIndexedBlockHeight: result.oldestIndexedBlockHeight,

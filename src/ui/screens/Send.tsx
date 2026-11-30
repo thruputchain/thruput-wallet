@@ -6,9 +6,14 @@ import { Select, TextField } from "../components/Field";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
 import { TransactionReview } from "../components/TransactionReview";
-import { displayAddress } from "../format";
+import { addressPlaceholder } from "../format";
 import { usePortfolio } from "../portfolio";
-import { errorMessage, useLoadedState, useWalletAction } from "../wallet";
+import {
+  errorMessage,
+  useLoadedState,
+  useShowAddress,
+  useWalletAction,
+} from "../wallet";
 
 const NATIVE = "native";
 
@@ -110,7 +115,7 @@ function SendForm({
           name="recipient"
           spellCheck={false}
           autoCapitalize="none"
-          placeholder="Z…"
+          placeholder={addressPlaceholder(state.stellarMode)}
           value={draft.recipient}
           onChange={(event) => edit({ recipient: event.target.value })}
         />
@@ -153,6 +158,7 @@ function Review({
   onBack: () => void;
   onSent: (result: SendResult) => void;
 }) {
+  const show = useShowAddress();
   const state = useLoadedState();
   const confirm = useWalletAction("confirmSend");
   // The account that the transfer was prepared for, not the live selection.
@@ -172,14 +178,14 @@ function Review({
           className="font-mono text-xs/4 break-all text-foreground"
           data-testid="send-recipient"
         >
-          {prepared.recipient}
+          {show(prepared.recipient)}
         </p>
       </div>
       {prepared.token && (
         <div className="grid gap-0.5 text-sm/5">
           <p className="text-muted-foreground">Token contract</p>
           <p className="font-mono text-xs/4 break-all text-foreground">
-            {displayAddress(prepared.token)}
+            {show(prepared.token)}
           </p>
         </div>
       )}
