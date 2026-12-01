@@ -1,9 +1,7 @@
 import {
   addressFromBase58,
-  createThruputClient,
   hashFromBase58,
   hashSignedTransaction,
-  localnet,
   toBase58,
 } from "@thruputchain/client";
 import { parseSignedTransactionHex } from "@thruputchain/client/provider";
@@ -23,10 +21,6 @@ import {
 const BROWSER = process.env.E2E_BROWSER ?? "chromium";
 const SIGN_TITLE = "Sign for 127.0.0.1";
 
-/** A client for the local node, with its faucet. */
-const connectNode = (rpcUrl: string) =>
-  createThruputClient({ cluster: localnet({ rpcUrl }) });
-
 /**
  * Signing and submission through the approval window. The tests run in
  * order and share one connected dapp. The two that the user turns down come
@@ -34,12 +28,12 @@ const connectNode = (rpcUrl: string) =>
  */
 describe(`sign and submit (${BROWSER})`, () => {
   let setup: WalletSetup;
-  let client: Awaited<ReturnType<typeof connectNode>>;
+  let client: WalletSetup["scenario"]["client"];
   let dapp: Page;
 
   beforeAll(async () => {
     setup = await startWallet(BROWSER);
-    client = await connectNode(setup.node.rpcUrl);
+    client = setup.scenario.client;
     dapp = await openDapp(setup);
     await connect();
   });

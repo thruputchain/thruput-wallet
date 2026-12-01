@@ -2,9 +2,33 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize, sep } from "node:path";
+import { createLocalScenario, type LocalScenario } from "@thruputchain/testkit";
 import type { WalletAccount, WalletState } from "@/shared/messages";
 import { launch, type Page, type WalletBrowser } from "./browsers";
-import { startNode, type LocalNode } from "./node";
+
+/**
+ * Accounts outside the wallet that the tests use, each funded at genesis
+ * with 100 native tokens. The seed makes them the same on every run.
+ */
+const ACTORS = {
+  sender: { initialStorageTokens: 1_000_000_000n },
+  issuer: { initialStorageTokens: 1_000_000_000n },
+  recipient: { initialStorageTokens: 1_000_000_000n },
+} as const;
+export type ActorName = keyof typeof ACTORS;
+
+/**
+ * Start an isolated local node with testkit: its own folders and a free
+ * port, so it never collides with a default `thruput node` on 9545. The
+ * devnode reserves 15 GiB of RAM by default; CI runners have 7 GiB.
+ */
+function startNode(): Promise<LocalScenario<ActorName>> {
+  return createLocalScenario({
+    seed: "thruput-wallet-e2e",
+    accounts: ACTORS,
+    ramDatabaseBytes: 2 ** 30,
+  });
+}
 
 const TYPES: Record<string, string> = {
   ".html": "text/html",
@@ -100,7 +124,8 @@ export async function callWallet<T>(
 
 /** A browser with a set-up wallet, a local node and the test dapp. */
 export interface WalletSetup {
-  node: LocalNode;
+  /** The local node, its client and the funded actors outside the wallet. */
+  scenario: LocalScenario<ActorName>;
   browser: WalletBrowser;
   /** The wallet tab, for wallet operations. */
   wallet: Page;
@@ -122,14 +147,18 @@ export async function startWallet(browserName: string): Promise<WalletSetup> {
     serveDapp(),
     launch(browserName),
   ]);
-  const [node, dapp, browser] = started.map((result) =>
+  const [scenario, dapp, browser] = started.map((result) =>
     result.status === "fulfilled" ? result.value : undefined,
-  ) as [LocalNode?, Awaited<ReturnType<typeof serveDapp>>?, WalletBrowser?];
+  ) as [
+    LocalScenario<ActorName>?,
+    Awaited<ReturnType<typeof serveDapp>>?,
+    WalletBrowser?,
+  ];
   const stop = async () => {
     const results = await Promise.allSettled([
       browser?.close(),
       Promise.resolve(dapp?.close()),
-      node?.stop(),
+      scenario?.close(),
     ]);
     for (const result of results)
       if (result.status === "rejected") throw result.reason;
@@ -150,7 +179,7 @@ export async function startWallet(browserName: string): Promise<WalletSetup> {
     const preview = await callWallet<{ rpcUrl: string; networkHash: string }>(
       wallet,
       "previewNetwork",
-      { rpcUrl: node!.rpcUrl },
+      { rpcUrl: scenario!.local.rpcUrl },
     );
     const state = await callWallet<WalletState>(wallet, "addNetwork", {
       name: "E2E node",
@@ -158,11 +187,11 @@ export async function startWallet(browserName: string): Promise<WalletSetup> {
       networkHash: preview.networkHash,
     });
     return {
-      node: node!,
+      scenario: scenario!,
       browser: browser!,
       wallet,
       account: state.accounts[0]!,
-      dappUrl: `${dapp!.url}?rpc=${encodeURIComponent(node!.rpcUrl)}`,
+      dappUrl: `${dapp!.url}?rpc=${encodeURIComponent(scenario!.local.rpcUrl)}`,
       stop,
     };
   } catch (error) {

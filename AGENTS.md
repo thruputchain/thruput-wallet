@@ -43,8 +43,8 @@
 ## End-to-end tests
 
 - `npm run e2e:build`, then `npm run e2e` (Chromium) or `npm run e2e:firefox`. They need the `thruput` CLI 0.48.1 on PATH with its devnode installed (`thruput toolchain install`). Set `CHROMIUM_PATH` to use a system Chromium instead of Playwright's.
-- `e2e/node.ts` starts an isolated node: its own XDG folders and a free port, so it never collides with a default `thruput node` on 9545. It passes `--ramdb-bytes 1G`, because the devnode reserves 15 GiB by default and CI runners have 7 GiB. `@thruputchain/testkit` 0.2.0 cannot start the node for this reason: it has no option for the RAM database size.
+- `startWallet` in `e2e/harness.ts` starts the node with `@thruputchain/testkit` (`createLocalScenario`): its own folders and a free port, so it never collides with a default `thruput node` on 9545. It sets `ramDatabaseBytes` to 1 GiB, because the devnode reserves 15 GiB by default and CI runners have 7 GiB. Accounts outside the wallet are named testkit actors, funded at genesis: use `setup.scenario.actor(name)` and `setup.scenario.view`.
+- `startWallet` also starts the dapp server and a browser with a new wallet on that node. Each test file calls it once.
 - `e2e/browsers.ts` drives Chromium with Playwright and Firefox with Selenium (temporary add-on, fixed extension UUID). Write flows against its `WalletBrowser` interface, so they run in both.
-- `startWallet` in `e2e/harness.ts` starts a node, the dapp server and a browser with a new wallet on that node. Each test file calls it once.
 - The test dapp in `e2e/dapp/` uses `@thruputchain/react`. Tests read elements by `data-testid`.
 - Never stop a `thruput node` that you did not start.
