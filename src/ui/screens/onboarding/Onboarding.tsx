@@ -128,6 +128,19 @@ function Welcome({
 }) {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+
+  /** Start a choice, and show its error here if it fails. */
+  async function choose(start: () => Promise<void>) {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await start();
+    } catch (cause) {
+      setError(errorMessage(cause));
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="grid gap-8 pt-8" aria-labelledby="welcome-title">
       <div className="grid gap-2">
@@ -150,20 +163,11 @@ function Welcome({
         <Button
           variant="primary"
           disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            setError(undefined);
-            try {
-              await onCreate();
-            } catch (cause) {
-              setError(errorMessage(cause));
-              setBusy(false);
-            }
-          }}
+          onClick={() => void choose(onCreate)}
         >
           Create a new wallet
         </Button>
-        <Button onClick={() => void onRestore()}>
+        <Button disabled={busy} onClick={() => void choose(onRestore)}>
           Restore from a recovery phrase
         </Button>
       </div>

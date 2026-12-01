@@ -130,11 +130,14 @@ function Header({ inTab }: { inTab: boolean }) {
         {!inTab && (
           <IconButton
             label="Open in a tab"
-            onClick={async () => {
-              await browser.tabs.create({
-                url: browser.runtime.getURL("/popup.html?view=tab"),
-              });
-              window.close();
+            onClick={() => {
+              browser.tabs
+                .create({ url: browser.runtime.getURL("/popup.html?view=tab") })
+                .then(
+                  () => window.close(),
+                  (error: unknown) =>
+                    console.error("Could not open the wallet in a tab", error),
+                );
             }}
           >
             <ArrowsPointingOutIcon className="size-4 fill-current" />
