@@ -43,7 +43,7 @@
 ## End-to-end tests
 
 - `npm run e2e:build`, then `npm run e2e` (Chromium) or `npm run e2e:firefox`. They need the `thruput` CLI 0.48.1 on PATH with its devnode installed (`thruput toolchain install`). Set `CHROMIUM_PATH` to use a system Chromium instead of Playwright's.
-- `startWallet` in `e2e/harness.ts` starts the node with `@thruputchain/testkit` (`createLocalScenario`): its own folders and a free port, so it never collides with a default `thruput node` on 9545. It sets `ramDatabaseBytes` to 1 GiB, because the devnode reserves 15 GiB by default and CI runners have 7 GiB. Accounts outside the wallet are named testkit actors, funded at genesis: use `setup.scenario.actor(name)` and `setup.scenario.view`.
+- `e2e/harness.ts` starts the node with `@thruputchain/testkit` (`createLocalScenario`): its own folders and a free port, so it never collides with a default `thruput node` on 9545. It sets `ramDatabaseBytes` to 1 GiB, because the devnode reserves 15 GiB by default and CI runners have 7 GiB. Accounts outside the wallet are named testkit actors, funded at genesis: use `setup.scenario.actor(name)` and `setup.scenario.view`.
 - `startEnvironment` starts the node, the dapp server and a browser with a new, empty wallet; the onboarding tests use it. `startWallet` adds a wallet on that node through wallet operations; the other test files use it. Each test file starts its own environment once.
 - `callWallet` takes its types from the message API. `a11y.e2e.ts` runs axe (WCAG 2.1 A and AA) on each main screen and approval window, in both color schemes in Chromium.
 - `e2e/browsers.ts` drives Chromium with Playwright and Firefox with Selenium (temporary add-on, fixed extension UUID). Write flows against its `WalletBrowser` interface, so they run in both.
