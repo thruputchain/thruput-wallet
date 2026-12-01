@@ -2,11 +2,12 @@ import {
   createThruputClient,
   defineCluster,
   FUTURENET_RPC_URL,
+  futurenet,
   hashFromBase58,
   HttpTransport,
   LOCALNET_RPC_URL,
-  localnet,
   isThruputError,
+  localnet,
   networkHash as toNetworkHash,
   toBase58,
   type ClusterCapability,
@@ -28,10 +29,16 @@ const RPC_TIMEOUT_MS = 15_000;
 const IDENTITY_CHECK_MS = 60_000;
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
+const LOCALNET = localnet();
 /** The local node's network hash, fixed by the SDK. */
-const LOCAL_HASH = toBase58(localnet().networkHash!);
+const LOCAL_HASH = toBase58(LOCALNET.networkHash!);
+/** The RPC method of the test-token faucet. */
+const FAUCET_METHOD = "faucet_requestAirdrop";
 
-/** Built-in networks. Their pins are learned (Futurenet) or fixed (local). */
+/**
+ * Built-in networks, with the SDK's RPC URLs and the capabilities of its
+ * cluster presets. Their pins are learned (Futurenet) or fixed (local).
+ */
 const BUILT_IN: readonly Omit<WalletNetwork, "networkHash">[] = [
   {
     id: "futurenet",
@@ -39,7 +46,7 @@ const BUILT_IN: readonly Omit<WalletNetwork, "networkHash">[] = [
     kind: "futurenet",
     rpcUrl: FUTURENET_RPC_URL,
     explorerUrl: "https://explorer.thruput.network",
-    capabilities: ["airdrop"],
+    capabilities: [...futurenet().capabilities],
   },
   {
     id: "local",
@@ -47,7 +54,7 @@ const BUILT_IN: readonly Omit<WalletNetwork, "networkHash">[] = [
     kind: "local",
     rpcUrl: LOCALNET_RPC_URL,
     explorerUrl: null,
-    capabilities: ["airdrop"],
+    capabilities: [...LOCALNET.capabilities],
   },
 ];
 
@@ -81,13 +88,28 @@ export interface NetworksOptions {
 export interface RpcIdentity {
   client: CoreThruputClient;
   networkHash: string;
-  /** Read the endpoint's network hash again, base58. */
-  readNetworkHash(): Promise<string>;
+  /** Whether the endpoint advertises the test-token faucet. */
+  faucet: boolean;
+  /**
+   * Read the endpoint's discovery again: its network, methods and limits.
+   * Throws as the connection does if the network hash changed.
+   */
+  refresh(): Promise<void>;
+}
+
+/**
+ * Whether an error says that the endpoint is not on the expected network.
+ * The SDK reports it as `rpcIncompatible` with kind `network`.
+ */
+export function isNetworkChange(error: unknown): boolean {
+  return (
+    isThruputError(error, "rpcIncompatible") && error.context.kind === "network"
+  );
 }
 
 /**
  * Connect to an RPC endpoint. With `pin`, the SDK checks that the endpoint has
- * that network hash, and throws error code `networkMismatch` if not.
+ * that network hash; see {@link isNetworkChange}.
  */
 export async function connectRpc(
   rpcUrl: string,
@@ -107,8 +129,10 @@ export async function connectRpc(
   return {
     client,
     networkHash: toBase58(client.network.networkHash),
-    readNetworkHash: async () =>
-      toBase58((await client.getNetworkInfo()).networkHash),
+    faucet: client.discovery.version.supportedMethods.includes(FAUCET_METHOD),
+    refresh: async () => {
+      await client.refreshDiscovery();
+    },
   };
 }
 
@@ -166,8 +190,8 @@ export function createNetworks({
 
   /**
    * A client for a pinned network, cached by network and pin. The SDK checks
-   * the pin when it connects. A cached client older than a minute reads the
-   * identity again, so that a reset is noticed without a status check.
+   * the pin when it connects. A cached client older than a minute reads its
+   * discovery again, so that a reset is noticed without a status check.
    */
   async function connected(network: WalletNetwork): Promise<RpcIdentity> {
     const key = `${network.id}:${network.networkHash}`;
@@ -190,14 +214,14 @@ export function createNetworks({
     }
     const identity = await cached.identity;
     if (now() - cached.checkedAt >= IDENTITY_CHECK_MS) {
-      if ((await identity.readNetworkHash()) !== network.networkHash) {
+      try {
+        await identity.refresh();
+      } catch (error) {
+        if (!isNetworkChange(error)) throw error;
         // Drop only this entry, and only if it is still the cached one: a
         // newer client for a newer pin may have replaced it meanwhile.
         if (clients.get(key) === cached) clients.delete(key);
-        throw new WalletError(
-          "networkChanged",
-          `${network.name} has a new network identity. Confirm it in the wallet.`,
-        );
+        throw error;
       }
       cached.checkedAt = now();
     }
@@ -252,23 +276,24 @@ export function createNetworks({
     return { status: "ok", networkHash: identity.networkHash };
   }
 
-  /** Read an endpoint's hash and capabilities, before the user adds it. */
+  /**
+   * Read an endpoint's hash and capabilities, before the user adds it. The
+   * faucet is a capability when the endpoint advertises its method.
+   */
   async function probe(rpcUrl: string) {
+    let identity: RpcIdentity;
     try {
-      const { networkHash } = await connect(rpcUrl, null, ["airdrop"]);
-      return { networkHash, capabilities: ["airdrop"] as ClusterCapability[] };
-    } catch {
-      // The endpoint may work without the faucet.
-    }
-    try {
-      const { networkHash } = await connect(rpcUrl, null, []);
-      return { networkHash, capabilities: [] as ClusterCapability[] };
+      identity = await connect(rpcUrl, null, []);
     } catch {
       throw new WalletError(
         "unavailable",
         "Cannot reach a Thruput RPC at this URL",
       );
     }
+    const capabilities: ClusterCapability[] = identity.faucet
+      ? ["airdrop"]
+      : [];
+    return { networkHash: identity.networkHash, capabilities };
   }
 
   function changeNetwork() {
@@ -339,7 +364,7 @@ export function createNetworks({
         return (await connected(network)).client;
       } catch (error) {
         if (error instanceof WalletError) throw error;
-        if (isThruputError(error, "networkMismatch"))
+        if (isNetworkChange(error))
           throw new WalletError(
             "networkChanged",
             `${network.name} has a new network identity. Confirm it in the wallet.`,

@@ -116,6 +116,15 @@ describe("airdrops", () => {
       "does not match",
     ],
     [
+      "the node stopped advertising the faucet",
+      Object.assign(stopped(), {
+        cause: new ThruputError("rpcIncompatible", "method", {
+          context: { kind: "method" } as never,
+        }),
+      }),
+      "not available",
+    ],
+    [
       "the receipt proves the transfer failed",
       Object.assign(stopped(), {
         transaction: {

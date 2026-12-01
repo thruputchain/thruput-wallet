@@ -8,7 +8,7 @@ import {
 import { requestAirdrop } from "@thruputchain/client/actions";
 import { WalletError } from "@/shared/errors";
 import type { AirdropResult } from "@/shared/messages";
-import type { NetworksModule } from "./networks";
+import { isNetworkChange, type NetworksModule } from "./networks";
 import type { Store } from "./store";
 
 /** A faucet request whose outcome is not known yet. */
@@ -172,11 +172,13 @@ function classify(error: unknown): { final: boolean; message: string } {
       final: true,
       message: "This network's test-token faucet is not available.",
     };
+  // A local check failed, so the wallet did not ask the faucet.
   if (isThruputError(error.cause, "rpcIncompatible"))
     return {
       final: true,
-      message:
-        "The network's identity does not match. The wallet did not ask the faucet.",
+      message: isNetworkChange(error.cause)
+        ? "The network's identity does not match. The wallet did not ask the faucet."
+        : "This network's test-token faucet is not available.",
     };
   if (error.transaction?.outcome === "failed")
     return {

@@ -1,10 +1,17 @@
 import {
   createPubkeyAccount,
+  derivePubkeyAccountAddress,
   Ed25519Signer,
+  parsePublicKey,
+  pubkeyAccountPreimage,
   toBase58,
   type PubkeyAccount,
 } from "@thruputchain/client";
-import { CryptographicScheme } from "@thruputchain/protocol";
+import {
+  AuthClaimType,
+  CryptographicScheme,
+  ed25519PublicKey,
+} from "@thruputchain/protocol";
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha512 } from "@noble/hashes/sha2.js";
 import {
@@ -71,6 +78,27 @@ export function deriveSeed(mnemonic: string, index: number): Uint8Array {
 /** The Thruput pubkey account for an Ed25519 seed, with account nonce zero. */
 export function accountFromSeed(seed: Uint8Array): PubkeyAccount {
   return createPubkeyAccount({ signer: Ed25519Signer.fromSeed(seed) });
+}
+
+/**
+ * The address and auth claim of an account with nonce zero, from its stored
+ * public key. This is all that `prepareTransaction` needs, so the wallet can
+ * prepare a transaction without the seed. It decrypts the seed only to sign.
+ */
+export function accountClaim(
+  publicKey: string,
+): Pick<PubkeyAccount, "address" | "authClaim"> {
+  const preimage = pubkeyAccountPreimage({
+    scheme: CryptographicScheme.Ed25519,
+    ed25519: ed25519PublicKey(parsePublicKey(publicKey)),
+  });
+  return {
+    address: derivePubkeyAccountAddress(preimage),
+    authClaim: {
+      claim_type: AuthClaimType.kPubkeySignature,
+      pubkey_preimage: preimage,
+    },
+  };
 }
 
 /** The public identity of a seed, as the wallet stores and shows it. */

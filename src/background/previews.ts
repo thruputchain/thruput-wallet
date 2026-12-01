@@ -31,12 +31,8 @@ import {
   ERC20Spec,
 } from "@thruputchain/client/contracts";
 import { MAX_DEFAULT_WALLET_CALLS } from "@thruputchain/client/provider";
-import {
-  kAuthTokenMaxLen,
-  NATIVE_TOKEN_ADDRESS,
-  type AuthTokenNode,
-} from "@thruputchain/protocol";
-import { NATIVE_DECIMALS } from "@/shared/tokens";
+import { kAuthTokenMaxLen, type AuthTokenNode } from "@thruputchain/protocol";
+import { NATIVE_DECIMALS, NATIVE_SYMBOL, NATIVE_TOKEN } from "@/shared/tokens";
 import type {
   CallPreview,
   GrantPreview,
@@ -69,8 +65,6 @@ const PAYLOAD_CHARS = 2 + 2 * Number(kAuthTokenMaxLen);
 const MAX_ATTACHED = 8;
 /** Contracts and tokens that the background remembers, per kind. */
 const MAX_CACHED = 128;
-const NATIVE_SYMBOL = "native tokens";
-const NATIVE_TOKEN = toBase58(NATIVE_TOKEN_ADDRESS);
 
 /** A method's key: its entrypoint selector. */
 const selectorKey = (entrypoint: Iterable<number>) => [...entrypoint].join(",");
