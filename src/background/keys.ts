@@ -84,6 +84,10 @@ export function accountFromSeed(seed: Uint8Array): PubkeyAccount {
  * The address and auth claim of an account with nonce zero, from its stored
  * public key. This is all that `prepareTransaction` needs, so the wallet can
  * prepare a transaction without the seed. It decrypts the seed only to sign.
+ *
+ * It builds them as the SDK's `createPubkeyAccount` does, which needs a
+ * signer. The SDK has no account from a public key alone; until it does,
+ * a test pins this to the SDK's result.
  */
 export function accountClaim(
   publicKey: string,

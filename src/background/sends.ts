@@ -3,6 +3,7 @@ import {
   defaultWalletAdapter,
   formatUnits,
   gasAmount,
+  isThruputError,
   parseAddress,
   parseUnits,
   prepareTransaction,
@@ -174,7 +175,11 @@ export function createSends({
                 }),
               ],
             }).then(({ results: [result] }) => {
-              if (result.kind !== "return") throw new Error("No balance");
+              if (result.kind !== "return")
+                throw new WalletError(
+                  "invalidInput",
+                  `The ${token.symbol} contract did not report a balance`,
+                );
               return result.value;
             });
       let held: bigint;
@@ -190,7 +195,8 @@ export function createSends({
           balanceOf(recipient),
         ]);
         if (native) free = held;
-      } catch {
+      } catch (error) {
+        if (error instanceof WalletError) throw error;
         throw unreachable();
       }
       if (amount > held)
@@ -247,8 +253,10 @@ export function createSends({
           addressFromBase58(account.address),
           { invocation: transfer, gasLimit: budget.root },
         ),
-      }).catch(() => {
-        throw unreachable();
+      }).catch((error: unknown) => {
+        // Only the chain tip read can fail; a local check is a wallet bug.
+        if (isThruputError(error)) throw unreachable();
+        throw error;
       });
       const hex = toHex0x(serializeTransaction(transaction));
       const summary = await previews.summarize(

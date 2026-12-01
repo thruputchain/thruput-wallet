@@ -289,8 +289,10 @@ describe("sends", () => {
       }),
     );
     await expect(sends.confirm(prepared.id)).rejects.toThrow("refused");
+    // No receipt shows a failed execution, so the outcome is unknown.
     expect(transactions.list("futurenet")[0]).toMatchObject({
-      state: "failed",
+      state: "unknown",
+      note: expect.stringContaining("refused"),
     });
   });
 
@@ -349,5 +351,28 @@ describe("sends", () => {
     await expect(
       sends.prepare({ token: TOKEN, recipient: RECIPIENT, amount: "1" }),
     ).rejects.toThrow("Not enough tUSDC");
+  });
+
+  it("says when a token reports no balance, not that the network is down", async () => {
+    const { sends, tokens } = await start();
+    actions.readViews.mockResolvedValueOnce({
+      stateBlockHeight: 1n,
+      results: [
+        { kind: "return", value: "tUSDC" },
+        { kind: "return", value: "Test USDC" },
+        { kind: "return", value: 6n },
+      ],
+    });
+    await tokens.add(TOKEN);
+    actions.readViews.mockResolvedValue({
+      stateBlockHeight: 1n,
+      results: [{ kind: "abort" }],
+    });
+    await expect(
+      sends.prepare({ token: TOKEN, recipient: RECIPIENT, amount: "1" }),
+    ).rejects.toMatchObject({
+      code: "invalidInput",
+      message: "The tUSDC contract did not report a balance",
+    });
   });
 });

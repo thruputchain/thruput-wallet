@@ -7,6 +7,9 @@ import { formatCount, shorten } from "../format";
 import { useShowAddress } from "../wallet";
 import { Notice } from "./Notice";
 
+/** Values longer than this show collapsed, with their start as a summary. */
+const COLLAPSE_CHARS = 240;
+
 const SOURCES: Record<CallPreview["source"], string> = {
   spec: "On-chain spec",
   builtin: "Built-in",
@@ -45,10 +48,7 @@ export function TransactionPreview({ preview }: { preview: Preview }) {
         </div>
       )}
       {action === "unknown" && (
-        <Notice tone="warning">
-          The wallet cannot read this transaction. Sign it only if you trust
-          this site.
-        </Notice>
+        <Notice tone="warning">The wallet cannot read this transaction.</Notice>
       )}
       {grants.length > 0 && (
         <>
@@ -140,7 +140,7 @@ function Call({ call }: { call: CallPreview }) {
                 {argument.name}
               </dt>
               <dd className="font-mono text-xs/4 break-all text-foreground">
-                {argument.value}
+                <Value text={argument.value} />
               </dd>
             </div>
           ))}
@@ -157,7 +157,9 @@ function Call({ call }: { call: CallPreview }) {
           <dt className="font-sans text-muted-foreground">Selector</dt>
           <dd className="text-foreground">{call.raw.selector}</dd>
           <dt className="font-sans text-muted-foreground">Calldata</dt>
-          <dd className="text-foreground">{call.raw.calldata}</dd>
+          <dd className="text-foreground">
+            <Value text={call.raw.calldata} />
+          </dd>
         </dl>
       )}
     </li>
@@ -184,9 +186,9 @@ function Grant({ grant, label }: { grant: GrantPreview; label: string }) {
         </>
       )}
       <p className="text-xs/4 text-muted-foreground">Data</p>
-      <p className="font-mono text-xs/4 break-all text-foreground">
-        {grant.payload}
-      </p>
+      <div className="font-mono text-xs/4 break-all text-foreground">
+        <Value text={grant.payload} />
+      </div>
       {grant.children.length > 0 && (
         <ol className="grid gap-2 pl-3" aria-label={`${label} passes on`}>
           {grant.children.map((child, index) => (
@@ -195,5 +197,25 @@ function Grant({ grant, label }: { grant: GrantPreview; label: string }) {
         </ol>
       )}
     </li>
+  );
+}
+
+/**
+ * A value in full. A long one shows collapsed: its start, and its length.
+ * The whole value is always there to read, because the wallet signs only
+ * what it shows in full.
+ */
+function Value({ text }: { text: string }) {
+  if (text.length <= COLLAPSE_CHARS) return text;
+  return (
+    <details>
+      <summary className="cursor-pointer">
+        {text.slice(0, COLLAPSE_CHARS)}…{" "}
+        <span className="font-sans text-muted-foreground">
+          (show all {formatCount(String(text.length))} characters)
+        </span>
+      </summary>
+      {text}
+    </details>
   );
 }

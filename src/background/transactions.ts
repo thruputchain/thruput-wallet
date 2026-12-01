@@ -197,8 +197,10 @@ export function createTransactions({
     if (bytes === null) return;
     beforeSend();
     // A failed resend changes nothing: the next check reads the status again.
-    await sendTransaction(client, parseSignedTransactionHex(bytes)).catch(
+    // The caller decides whether to report the error.
+    return sendTransaction(client, parseSignedTransactionHex(bytes)).then(
       () => undefined,
+      (error: unknown) => error,
     );
   }
 
@@ -222,7 +224,11 @@ export function createTransactions({
     }
     if (tip > BigInt(record.expiryHeight) + EXPIRY_MARGIN)
       return finish(record.hash, "expired", NOTES.expired);
-    if (tip > BigInt(record.expiryHeight)) return; // No more sends.
+    if (tip >= BigInt(record.expiryHeight)) {
+      // No more sends: no later block can include the bytes, so the user cannot resend them.
+      if (record.dropped) await patch(record.hash, () => ({ dropped: false }));
+      return;
+    }
     if (kind === "dropped" && "error" in status) {
       const note = NOTES.dropped(
         String(status.error.source),
@@ -302,8 +308,12 @@ export function createTransactions({
     return checking;
   }
 
+  /**
+   * Keep checking while the selected network has pending records. A check
+   * reads only that network; a network change starts a new check.
+   */
   async function keepTracking() {
-    if (pending().length === 0) {
+    if (pending(networks.selected().id).length === 0) {
       await browser.alarms.clear(TRANSACTIONS_ALARM);
       return;
     }
@@ -311,9 +321,9 @@ export function createTransactions({
     // its period, so create it only when it is missing.
     if (!(await browser.alarms.get(TRANSACTIONS_ALARM)))
       await browser.alarms.create(TRANSACTIONS_ALARM, { periodInMinutes: 0.5 });
-    // While the background runs, check the selected network more often. Only
-    // then: a timer keeps the background awake.
-    if (scheduled || pending(networks.selected().id).length === 0) return;
+    // While the background runs, check more often. Only then: a timer keeps
+    // the background awake.
+    if (scheduled) return;
     scheduled = true;
     schedule(() => {
       scheduled = false;
@@ -368,8 +378,8 @@ export function createTransactions({
       };
       let created = false;
       await item.update((draft) => {
-        // The same transaction signed twice has the same bytes. Keep its
-        // record: an earlier submission may have sent them.
+        // The same transaction signed twice has the same hash. Keep its
+        // record: an earlier submission may have sent it.
         if (draft.some((existing) => existing.hash === hash)) return draft;
         assertRoom(entry.networkId, entry.signedTransaction.length);
         created = true;
@@ -440,10 +450,12 @@ export function createTransactions({
         );
         onChange();
       }
-      // The wallet's own sends: no one else holds the bytes, so a refusal is
-      // final. A site may send its bytes itself, so its record stays until it
-      // has a receipt or expires.
-      else if (origin === "wallet") await finish(hash, "failed", NOTES.refused);
+      // The wallet's own sends: no one else holds the bytes, so a refusal
+      // ends the record. Its outcome is unknown, not failed: no receipt shows
+      // a failed execution. A site may send its bytes itself, so its record
+      // stays until it has a receipt or expires.
+      else if (origin === "wallet")
+        await finish(hash, "unknown", NOTES.refused);
       else await patch(hash, () => ({ note: NOTES.refused }));
     },
 
@@ -494,11 +506,28 @@ export function createTransactions({
           "Switch to the transaction's network first",
         );
       const client = await networks.client();
+      let tip: bigint;
+      try {
+        tip = (await client.getChainTip()).blockHeight;
+      } catch {
+        throw new WalletError(
+          "unavailable",
+          "Could not reach the network. Try again.",
+        );
+      }
+      // The expiry is the last block that can include the transaction.
+      if (tip >= BigInt(record.expiryHeight))
+        throw new WalletError(
+          "invalidInput",
+          "This transaction has expired, so it cannot be sent again",
+        );
       assertCurrent();
       await patch(hash, () => ({ dropped: false, note: null, resends: 0 }));
       // Check again just before the send: a lock can come during the writes.
-      await resendBytes(client, hash, assertCurrent);
+      const error = await resendBytes(client, hash, assertCurrent);
       void track();
+      if (error !== undefined)
+        throw new WalletError("unavailable", sendFailureMessage(error));
     },
 
     /** Stop tracking a pending transaction. Its outcome stays unknown. */

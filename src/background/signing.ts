@@ -1,5 +1,4 @@
 import {
-  Ed25519Signer,
   hashFromBase58,
   hashSignedTransaction,
   networkHash as toNetworkHash,
@@ -18,6 +17,7 @@ import {
 } from "@thruputchain/client/transaction";
 import type { WalletAccount } from "@/shared/messages";
 import type { AccountsModule } from "./accounts";
+import { accountFromSeed } from "./keys";
 
 /** An account as the provider contract shows it to apps. */
 export function toWire(account: WalletAccount): WireAccount {
@@ -43,7 +43,7 @@ export async function signFor(
   try {
     signed = await signTransaction(
       transaction,
-      [{ signer: Ed25519Signer.fromSeed(seed), publicKeyId: 0n }],
+      accountFromSeed(seed).signers,
       toNetworkHash(hashFromBase58(networkHash)),
     );
   } finally {

@@ -31,11 +31,13 @@ function Approval({ id }: { id: string }) {
   useWalletEvents();
   const state = useWalletState();
   // Polling keeps the background awake while the user reads, and notices
-  // when the request ends elsewhere. It does not count as activity.
+  // when the request ends elsewhere. It does not count as activity. It runs
+  // while the window is hidden too: a minimized window still waits.
   const approval = useQuery({
     queryKey: ["wallet", "approval", id],
     queryFn: () => callWallet("getApproval", { id }),
     refetchInterval: 20_000,
+    refetchIntervalInBackground: true,
   });
 
   if (state.isPending || approval.isPending)

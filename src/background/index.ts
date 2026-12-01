@@ -51,8 +51,13 @@ export function startBackground() {
   // Addresses in text that the background writes follow Stellar mode.
   const showAddress = (address: ContractAddress) =>
     formatAddress(address, settings.get().stellarMode);
-  const previews = createPreviews({ networks, accounts, showAddress });
   const tokens = createTokens({ store, networks });
+  const previews = createPreviews({
+    networks,
+    accounts,
+    tracked: tokens,
+    showAddress,
+  });
   const airdrops = createAirdrops({ store, networks });
   const transactions = createTransactions({
     showAddress,

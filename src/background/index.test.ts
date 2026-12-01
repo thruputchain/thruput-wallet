@@ -31,6 +31,8 @@ async function started() {
       networkId: "local",
       networkHash: background.networks.selected().networkHash!,
       account: account!.address,
+      // The site's session, as the provider writes it.
+      session: JSON.stringify(["local", [account!.address]]),
     },
     { signedTransaction: "0x01", hash: "x" },
   );

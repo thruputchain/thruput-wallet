@@ -1,4 +1,5 @@
 import type { ContractAddress } from "@thruputchain/client";
+import { MAX_UNSIGNED_TRANSACTION_BYTES } from "@thruputchain/client/provider";
 import {
   ContractTypeDefKind,
   ContractTypeKind,
@@ -9,8 +10,13 @@ import {
   type ContractTypeDef,
 } from "@thruputchain/client/contract";
 
-/** The most characters that one value shows. */
-export const VALUE_CHARS = 512;
+/**
+ * The most characters that one preview shows, over all its values: twice the
+ * largest transaction, the length of its full hex. Values that decode to far
+ * more text than their bytes, such as long vectors of booleans, can pass it.
+ * The wallet refuses to sign a preview that it had to cut.
+ */
+export const PREVIEW_CHARS = 2 * MAX_UNSIGNED_TRANSACTION_BYTES;
 /** The most characters that one name shows, such as a method or argument. */
 export const NAME_CHARS = 64;
 /** Values nest at most this deep. */
@@ -47,24 +53,27 @@ export const shown = (text: string, max: number) =>
   Array.from(clean(text).trim()).slice(0, max).join("");
 
 /**
- * Limits on the text of one preview, so that a large transaction cannot
- * freeze the approval window. Each value has its own limit, and stops as soon
- * as it reaches it, before it builds more text.
+ * Limits on the text of one preview, so that a crafted transaction cannot
+ * freeze the approval window. All values share one budget of
+ * {@link PREVIEW_CHARS}. A value stops as soon as it reaches the budget,
+ * before it builds more text. Names have their own, smaller limit.
  */
-export function createLimits() {
+export function createLimits(budget = PREVIEW_CHARS) {
+  let used = 0;
   let truncated = false;
   /** How many times the preview has left something out. */
   let cuts = 0;
 
   function render(
     write: (emit: (part: string) => void) => void,
-    limit = VALUE_CHARS,
+    limit = Infinity,
   ): string {
+    const room = Math.max(0, Math.min(limit, budget - used));
     let text = "";
     try {
       write((part) => {
-        if (text.length + part.length > limit) {
-          text += part.slice(0, limit - text.length);
+        if (text.length + part.length > room) {
+          text += part.slice(0, room - text.length);
           throw STOP;
         }
         text += part;
@@ -75,6 +84,8 @@ export function createLimits() {
       truncated = true;
       cuts++;
     }
+    // The ellipsis is not part of the budget, so `used` never passes it.
+    used = Math.min(budget, used + text.length);
     return text;
   }
 
@@ -175,7 +186,7 @@ export function formatValue(
         return;
       }
       if (typeof item === "string") {
-        emit(JSON.stringify(clean(item.slice(0, VALUE_CHARS))));
+        emit(JSON.stringify(clean(item.slice(0, PREVIEW_CHARS))));
         return;
       }
       if (
@@ -210,7 +221,9 @@ export function formatValue(
           const entry = definition.union_def.cases.find(
             (candidate) => candidate.name === union.case,
           );
-          emit(fieldName(String(union.case)));
+          const caseName = String(union.case);
+          if (caseName.length > NAME_CHARS) limits.cut();
+          emit(fieldName(caseName));
           const payload = entry?.case_type;
           if (payload?.v === ContractUnionCaseKind.UnionCaseTuple) {
             emit("(");
@@ -246,6 +259,8 @@ export function formatValue(
         emit("{ ");
         list.forEach(({ name, ty: fieldType }, index) => {
           if (index > 0) emit(", ");
+          // A cut name could look like another field: record the cut.
+          if (name.length > NAME_CHARS) limits.cut();
           emit(`${fieldName(name)}: `);
           next(record?.[name], fieldType);
         });
@@ -278,11 +293,7 @@ function emitHex(bytes: Uint8Array, emit: (part: string) => void) {
   for (const byte of bytes) emit(byte.toString(16).padStart(2, "0"));
 }
 
-/** Bytes as hex, cut to the value limit. */
-export function formatBytes(
-  bytes: Uint8Array,
-  limits: Limits,
-  limit = VALUE_CHARS,
-): string {
-  return limits.render((emit) => emitHex(bytes, emit), limit);
+/** Bytes as hex. */
+export function formatBytes(bytes: Uint8Array, limits: Limits): string {
+  return limits.render((emit) => emitHex(bytes, emit));
 }

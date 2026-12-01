@@ -34,19 +34,17 @@ interface Endpoint {
 let endpoints: Record<string, Endpoint>;
 let time = 0;
 
-/**
- * A fake RPC: the SDK's pin check, capability check and discovery refresh,
- * without HTTP.
- */
+/** A fake RPC: the SDK's pin check and discovery refresh, without HTTP. */
 async function connectFake(
   rpcUrl: string,
   pin: string | null,
-  capabilities: readonly string[],
 ): Promise<RpcIdentity> {
   const endpoint = endpoints[rpcUrl];
   if (!endpoint || endpoint.down) throw new Error("fetch failed");
-  if (capabilities.includes("airdrop") && !endpoint.airdrop)
-    throw new Error("missing capability");
+  if (endpoint.methodGone)
+    throw new ThruputError("rpcIncompatible", "A method is missing", {
+      context: { kind: "method" },
+    });
   if (pin !== null && pin !== endpoint.networkHash) throw networkChange();
   const connected = endpoint.networkHash;
   return {
@@ -118,9 +116,7 @@ describe("built-in networks", () => {
     await networks.client();
 
     expect(networks.selected().networkHash).toBe(HASH_A);
-    expect(connect).toHaveBeenLastCalledWith(FUTURENET_RPC_URL, HASH_A, [
-      "airdrop",
-    ]);
+    expect(connect).toHaveBeenLastCalledWith(FUTURENET_RPC_URL, HASH_A);
     const after = await start({ unlocked: false });
     expect(after.networks.selected().networkHash).toBe(HASH_A);
   });
@@ -265,19 +261,20 @@ describe("connectRpc with the SDK", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("reports the faucet from the advertised methods", async () => {
-    expect((await connectRpc(CUSTOM_URL, null, [])).faucet).toBe(true);
+    expect((await connectRpc(CUSTOM_URL, null)).faucet).toBe(true);
+    // A network without the faucet still connects.
     served.methods = METHODS.filter((m) => m !== "faucet_requestAirdrop");
-    expect((await connectRpc(CUSTOM_URL, null, [])).faucet).toBe(false);
+    expect((await connectRpc(CUSTOM_URL, HASH_A)).faucet).toBe(false);
   });
 
   it("reports another network at connection as a network change", async () => {
     served.networkHash = HASH_B;
-    const error = await connectRpc(CUSTOM_URL, HASH_A, []).catch((e) => e);
+    const error = await connectRpc(CUSTOM_URL, HASH_A).catch((e) => e);
     expect(isNetworkChange(error)).toBe(true);
   });
 
   it("reports a reset at refresh as a network change", async () => {
-    const identity = await connectRpc(CUSTOM_URL, HASH_A, []);
+    const identity = await connectRpc(CUSTOM_URL, HASH_A);
     await expect(identity.refresh()).resolves.toBeUndefined();
     served.networkHash = HASH_B;
     const error = await identity.refresh().catch((e) => e);
@@ -285,12 +282,26 @@ describe("connectRpc with the SDK", () => {
   });
 
   it("does not report a missing method as a network change", async () => {
-    served.methods = METHODS.filter((m) => m !== "faucet_requestAirdrop");
-    const error = await connectRpc(CUSTOM_URL, HASH_A, ["airdrop"]).catch(
-      (e) => e,
-    );
+    served.methods = METHODS.filter((m) => m !== "getNetworkInfo");
+    const error = await connectRpc(CUSTOM_URL, HASH_A).catch((e) => e);
     expect(isThruputError(error, "rpcIncompatible")).toBe(true);
     expect(isNetworkChange(error)).toBe(false);
+  });
+});
+
+describe("incompatible networks", () => {
+  it("says that an endpoint that answers runs an RPC the wallet does not support", async () => {
+    const { networks } = await start();
+    endpoints[FUTURENET_RPC_URL]!.methodGone = true;
+    expect(await networks.status()).toMatchObject({
+      status: "unreachable",
+      message: expect.stringContaining("does not support"),
+    });
+    await expect(networks.client()).rejects.toMatchObject({
+      code: "unavailable",
+      message: expect.stringContaining("does not support"),
+    });
+    await expect(networks.preview(CUSTOM_URL)).resolves.toBeDefined();
   });
 });
 
@@ -350,7 +361,7 @@ describe("custom networks", () => {
       capabilities: ["airdrop"],
     });
     expect(connect).toHaveBeenCalledOnce();
-    expect(connect).toHaveBeenCalledWith(CUSTOM_URL, null, []);
+    expect(connect).toHaveBeenCalledWith(CUSTOM_URL, null);
   });
 
   it("refuses a network whose hash changed after the preview", async () => {

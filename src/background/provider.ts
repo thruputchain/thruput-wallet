@@ -85,6 +85,11 @@ function assertReviewable(summary: TransactionSummary) {
       -32602,
       "A call has more or longer arguments than the wallet can show in full",
     );
+  if (preview.truncated)
+    throw new WalletProviderError(
+      -32602,
+      "The wallet cannot show this transaction in full",
+    );
   if (blocksLeft === null)
     throw new WalletProviderError(
       -32603,
@@ -181,12 +186,16 @@ export function createProvider({
       .slice(0, MAX_WALLET_ACCOUNTS);
   }
 
-  /** Whether a site may still use an account on a network. */
-  function mayUse(origin: string, networkId: string, address: string) {
-    return (
-      networkId === networks.selected().id &&
-      connectedAccounts(origin).some((entry) => entry.address === address)
-    );
+  /**
+   * A site's session as a key: the selected network and the accounts that it
+   * sees. Signed approvals and sign requests keep the key from when the site
+   * asked, so that any change to its session ends them.
+   */
+  function siteSession(origin: string): string {
+    return JSON.stringify([
+      networks.selected().id,
+      connectedAccounts(origin).map((account) => account.address),
+    ]);
   }
 
   /**
@@ -214,13 +223,14 @@ export function createProvider({
         networkId: networks.selected().id,
         networkHash: params.networkHash,
         account: account.address,
+        session: siteSession(origin),
       },
     };
   }
 
   /**
-   * Throw unless the session is still the one from `started`, and the site
-   * may still use the account on the network.
+   * Throw unless the wallet's epoch is still the one from `started`, and the
+   * site's session has not changed since it asked.
    */
   function assertAllowed(started: number, scope: SignedScope) {
     try {
@@ -228,26 +238,27 @@ export function createProvider({
     } catch (error) {
       throw toProviderError(error);
     }
-    if (!mayUse(scope.origin, scope.networkId, scope.account))
+    if (siteSession(scope.origin) !== scope.session)
       throw new WalletProviderError(4100, "The site's session changed");
   }
 
   /**
-   * End sign requests and signed approvals that a session change made
-   * invalid: a lock, a disconnect, an account change or a network change.
+   * End the sign requests and signed approvals of every site whose session
+   * changed since it asked: a lock, a connect or disconnect, an account
+   * change, or a network change. The provider contract allows no approval to
+   * survive a changed session.
    */
   async function endStale() {
     approvals.endWhere(
       "The site's session changed",
-      (view) =>
-        view.kind === "sign" &&
-        !mayUse(view.origin, view.networkId, view.account),
+      (view, asked) =>
+        view.kind === "sign" && asked !== siteSession(view.origin),
     );
     const { networkHash: current } = networks.selected();
     await signatures.retire(
       (approval) =>
         approval.networkHash !== current ||
-        !mayUse(approval.origin, approval.networkId, approval.account),
+        approval.session !== siteSession(approval.origin),
     );
   }
 
@@ -267,7 +278,13 @@ export function createProvider({
     return run;
   }
 
-  /** Deliver a change. True if delivered, false if the page is gone. */
+  /**
+   * Deliver a change. True if delivered, false if the page is gone, and
+   * "timeout" if the tab did not answer in time. A connect or disconnect
+   * reply waits for delivery, so a frozen tab that times out can get its
+   * reply before the change: a known limit, so that one tab cannot hold up
+   * every site.
+   */
   async function deliver(
     document: KnownDocument,
     next: WalletSession,
@@ -295,17 +312,20 @@ export function createProvider({
   }
 
   /**
-   * Send each known document its session if it changed. Waits until each
-   * content script has passed the change to its page.
+   * Retire stale approvals at once, then send each known document its session
+   * if it changed. Waits until each content script has passed the change to
+   * its page.
    */
   function publish(): Promise<void> {
+    // Not behind earlier deliveries: a slow tab can hold them for seconds,
+    // and a change that is undone meanwhile, such as hiding an account and
+    // showing it again, would leave nothing stale to see. The retirement
+    // joins the store's write queue now, ahead of the write that undoes it.
+    const retired = endStale().catch((error: unknown) =>
+      console.error("Could not retire old approvals", error),
+    );
     return inOrder(async () => {
-      try {
-        await endStale();
-      } catch (error) {
-        // Submission checks the scope again, so a stale approval stays unusable.
-        console.error("Could not retire old approvals", error);
-      }
+      await retired;
       const known = documents.get();
       if (known.length === 0) return;
       let hash: string;
@@ -488,6 +508,7 @@ export function createProvider({
     await approvals.requestSign({
       origin,
       documentId,
+      session: scope.session,
       networkId: scope.networkId,
       account: account.address,
       transaction: summary,
@@ -745,7 +766,11 @@ export function submissionError(error: unknown): WalletProviderError {
   return new WalletProviderError(-32603, sendFailureMessage(error));
 }
 
+/** The longest error message that the provider contract allows. */
+const MAX_ERROR_MESSAGE = 1024;
+
 function toErrorData(error: unknown): ProviderErrorData {
   const { code, message } = toProviderError(error);
-  return { code, message };
+  // A longer message would fail the page's parser, and lose its code.
+  return { code, message: message.slice(0, MAX_ERROR_MESSAGE) };
 }

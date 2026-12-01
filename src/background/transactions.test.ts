@@ -9,6 +9,7 @@ import {
   hashFromBase58,
   hashSignedTransaction,
   networkHash,
+  ThruputError,
   toBase58,
   toHex0x,
   type ContractAddress,
@@ -341,6 +342,39 @@ describe("transactions", () => {
     expect(only(transactions)).toMatchObject({ resendable: false, note: null });
   });
 
+  it("does not offer or allow a resend after the transaction expires", async () => {
+    const { transactions } = await start();
+    const { hash } = await transactions.add(entry(await signed(20n)));
+    node.statuses.set(hash, "dropped");
+    await transactions.track();
+    expect(only(transactions)).toMatchObject({ resendable: true });
+
+    node.tip = 21n; // Past the expiry, before the verdict.
+    await expect(transactions.resend(hash)).rejects.toThrow("expired");
+    expect(node.sent).toEqual([]);
+    await transactions.track();
+    expect(only(transactions)).toMatchObject({
+      state: "pending",
+      resendable: false,
+    });
+  });
+
+  it("reports a resend that the node refuses", async () => {
+    const { transactions } = await start();
+    const { hash } = await transactions.add(entry(await signed()));
+    node.statuses.set(hash, "dropped");
+    await transactions.track();
+    node.client.sendTransaction = async () => {
+      throw new ThruputError("nativeRpcError", "transaction rejected", {
+        context: { kind: "transactionRejected" } as never,
+      });
+    };
+    await expect(transactions.resend(hash)).rejects.toMatchObject({
+      code: "unavailable",
+      message: expect.stringContaining("refused"),
+    });
+  });
+
   it("does not resend when the session ends while it connects", async () => {
     const { transactions } = await start();
     const { hash } = await transactions.add(entry(await signed()));
@@ -454,14 +488,14 @@ describe("transactions", () => {
     );
   });
 
-  it("does not keep the background awake for other networks", async () => {
+  it("does not wake the background for other networks", async () => {
     const { transactions, schedule } = await start();
     networkList = [selected, { id: "elsewhere", networkHash: HASH }];
     await transactions.add(entry(await signed(), "elsewhere"));
     await transactions.track();
-    await vi.waitFor(async () =>
-      expect(await fakeBrowser.alarms.get(TRANSACTIONS_ALARM)).toBeDefined(),
-    );
+    // A check reads only the selected network. Selecting another network
+    // starts a new check there.
+    expect(await fakeBrowser.alarms.get(TRANSACTIONS_ALARM)).toBeUndefined();
     expect(schedule).not.toHaveBeenCalled();
   });
 

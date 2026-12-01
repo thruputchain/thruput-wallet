@@ -744,13 +744,14 @@ describe("signing", () => {
     expect(setup.opened).toEqual([]);
   });
 
-  it("refuses a transaction, calls, grants or arguments that the preview cannot show", async () => {
+  it("refuses a transaction, calls, grants, arguments or text that the preview cannot show", async () => {
     const setup = await connected();
     const summarize = setup.previews.summarize.bind(setup.previews);
     for (const hidden of [
       { omitted: 1 },
       { omittedGrants: 1 },
       { incompleteCalls: 1 },
+      { truncated: true },
       { action: "unknown" as const, calls: [] },
     ]) {
       vi.spyOn(setup.previews, "summarize").mockImplementationOnce(
@@ -1223,6 +1224,61 @@ describe("signing", () => {
     expect((await submit(setup, result.signedTransaction)).error).toMatchObject(
       { code: 4100 },
     );
+  });
+
+  it("ends a waiting request and retires signatures when the site's session changes, though it keeps the account", async () => {
+    const setup = await connected();
+    const result = await signed(setup);
+    const { reply } = await askToSign(setup);
+
+    // The site gains a second account: it can still use the first one.
+    await setup.accounts.addAccount("Second");
+    await setup.connections.grant(
+      "futurenet",
+      ORIGIN,
+      setup.accounts.list().map((account) => account.address),
+    );
+    await setup.provider.publish();
+    expect((await reply).error).toMatchObject({ code: 4001 });
+    expect((await submit(setup, result.signedTransaction)).error).toMatchObject(
+      { code: 4100 },
+    );
+  });
+
+  it("retires signatures when a change is undone while a slow tab holds the change events", async () => {
+    const setup = await connected();
+    await setup.accounts.addAccount("Second");
+    const result = await signed(setup);
+    // Another site's page never answers a change event, so a publication
+    // waits out its timeout before the next one runs.
+    openPort(setup.provider, setup.events, {
+      url: "https://other.example/page",
+      origin: "https://other.example",
+      tab: { id: 8 } as Browser.tabs.Tab,
+    });
+    setup.sendChange.mockImplementation(async (tabId) =>
+      tabId === 8 ? new Promise<boolean>(() => {}) : true,
+    );
+    await vi.waitFor(() =>
+      expect(
+        fakeBrowser.storage.session
+          .get("documents")
+          .then(
+            ({ documents }) => (documents as unknown[] | undefined)?.length,
+          ),
+      ).resolves.toBe(2),
+    );
+    const slow = setup.provider.publish();
+
+    // The account leaves the site and comes back while that one waits.
+    await setup.accounts.setHidden(setup.list[0]!.id, true);
+    const hidden = setup.provider.publish();
+    await setup.accounts.setHidden(setup.list[0]!.id, false);
+    const shown = setup.provider.publish();
+    expect((await submit(setup, result.signedTransaction)).error).toMatchObject(
+      { code: 4100 },
+    );
+    await Promise.all([slow, hidden, shown]);
   });
 
   it("retires signatures when the site disconnects", async () => {

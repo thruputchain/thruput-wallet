@@ -13,6 +13,7 @@ const SCOPE: SignedScope = {
   networkId: "futurenet",
   networkHash: "DFizVugYrvktaiKivvCx2P1ApArLuyYmH6vN3HN7FcNT",
   account: "8hX1kQh2pZ7eR3m4n5o6p7q8r9s1t2u3v4w5x6y7z8a",
+  session: '["futurenet",["8hX1kQh2pZ7eR3m4n5o6p7q8r9s1t2u3v4w5x6y7z8a"]]',
 };
 const BYTES = "0x0102";
 
@@ -46,6 +47,7 @@ describe("signed approvals", () => {
     ["network", { networkId: "local" }],
     ["network hash", { networkHash: "11111111111111111111111111111111" }],
     ["account", { account: "other" }],
+    ["site session", { session: '["futurenet",[]]' }],
   ])("refuses another %s", async (_, change) => {
     const { signatures } = await setup();
     await signatures.add(SCOPE, { signedTransaction: BYTES, hash: "h" });

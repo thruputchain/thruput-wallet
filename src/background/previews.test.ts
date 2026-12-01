@@ -41,6 +41,7 @@ import type { AccountsModule } from "./accounts";
 import type { NetworksModule } from "./networks";
 import { encodeAuthTokenNode } from "./fixtures/auth-token";
 import { createPreviews, summaryOf } from "./previews";
+import { createLimits, formatBytes } from "./preview-format";
 
 const actions = vi.hoisted(() => ({
   getEffectiveContractSpec: vi.fn(),
@@ -130,10 +131,12 @@ function setup({
   client = async () => ({}) as CoreThruputClient,
   timeoutMs,
   showAddress,
+  tracked,
 }: {
   client?: () => Promise<CoreThruputClient>;
   timeoutMs?: number;
   showAddress?: (address: ContractAddress) => string;
+  tracked?: { address: string; symbol: string; name: string | null }[];
 } = {}) {
   return createPreviews({
     networks: {
@@ -145,6 +148,11 @@ function setup({
     } as unknown as AccountsModule,
     ...(timeoutMs !== undefined && { timeoutMs }),
     ...(showAddress && { showAddress }),
+    ...(tracked && {
+      tracked: {
+        list: () => tracked.map((token) => ({ ...token, decimals: 6 })),
+      },
+    }),
   });
 }
 
@@ -305,6 +313,24 @@ describe("previews", () => {
       { name: "spender", value: shown(VOTING_ADDRESS) },
       { name: "difference", value: "2.5 tUSDC" },
     ]);
+  });
+
+  it("names tracked tokens as tokens, so that none poses as an account", async () => {
+    const preview = await setup({
+      tracked: [
+        // A token may choose any name, such as the name of an account.
+        { address: toBase58(TOKEN), symbol: "tUSDC", name: "Main" },
+        { address: toBase58(ME), symbol: "FAKE", name: "Not you" },
+      ],
+    }).describe(
+      transaction([
+        ERC20.v0_1.transfer.invocation(TOKEN, G, { receiver: ME, amount: 5n }),
+      ]),
+    );
+    expect(preview.calls[0]).toMatchObject({
+      contractName: "tUSDC token",
+      arguments: [{ name: "receiver", value: `${shown(ME)} (Main)` }, {}],
+    });
   });
 
   it("shows raw amounts when the token has no metadata", async () => {
@@ -472,23 +498,31 @@ describe("previews", () => {
     expect(preview.calls[0]!.source).toBe("none");
   });
 
-  it("cuts long values, and counts only the calls that it cuts", async () => {
+  it("shows long values in full", async () => {
     const definition = {
       title: "x".repeat(5_000),
       description: "",
       questions: [{ title: "Q", options: ["A", "B"] }],
     };
     const preview = await setup().describe(
-      transaction([
-        votingCall("create_poll", [definition]),
-        votingCall("open_poll", [1n]),
-      ]),
+      transaction([votingCall("create_poll", [definition])]),
     );
-    expect(preview.truncated).toBe(true);
-    expect(preview.incompleteCalls).toBe(1);
-    expect(preview.calls[0]!.arguments[0]!.value.length).toBeLessThanOrEqual(
-      513,
-    );
+    expect(preview.truncated).toBe(false);
+    expect(preview.incompleteCalls).toBe(0);
+    expect(preview.calls[0]!.arguments[0]!.value).toContain("x".repeat(5_000));
+  });
+
+  it("shares one text budget over every value, and marks a cut", () => {
+    const limits = createLimits(10);
+    expect(formatBytes(new Uint8Array([1, 2]), limits)).toBe("0x0102");
+    expect(limits.truncated).toBe(false);
+    // Six characters are used: the next value gets the last four.
+    expect(formatBytes(new Uint8Array([3, 4, 5]), limits)).toBe("0x03…");
+    expect(limits.truncated).toBe(true);
+    expect(limits.cuts).toBe(1);
+    // The budget is spent: a later value shows nothing of itself.
+    expect(formatBytes(new Uint8Array(26), limits)).toBe("…");
+    expect(limits.cuts).toBe(2);
   });
 
   it("finds a method's arguments in any interface entry of the spec", async () => {
