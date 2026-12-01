@@ -186,12 +186,16 @@ export function createProvider({
       .slice(0, MAX_WALLET_ACCOUNTS);
   }
 
-  /** Whether a site may still use an account on a network. */
-  function mayUse(origin: string, networkId: string, address: string) {
-    return (
-      networkId === networks.selected().id &&
-      connectedAccounts(origin).some((entry) => entry.address === address)
-    );
+  /**
+   * A site's session as a key: the selected network and the accounts that it
+   * sees. Signed approvals and sign requests keep the key from when the site
+   * asked, so that any change to its session ends them.
+   */
+  function siteSession(origin: string): string {
+    return JSON.stringify([
+      networks.selected().id,
+      connectedAccounts(origin).map((account) => account.address),
+    ]);
   }
 
   /**
@@ -219,13 +223,14 @@ export function createProvider({
         networkId: networks.selected().id,
         networkHash: params.networkHash,
         account: account.address,
+        session: siteSession(origin),
       },
     };
   }
 
   /**
-   * Throw unless the session is still the one from `started`, and the site
-   * may still use the account on the network.
+   * Throw unless the wallet's epoch is still the one from `started`, and the
+   * site's session has not changed since it asked.
    */
   function assertAllowed(started: number, scope: SignedScope) {
     try {
@@ -233,26 +238,27 @@ export function createProvider({
     } catch (error) {
       throw toProviderError(error);
     }
-    if (!mayUse(scope.origin, scope.networkId, scope.account))
+    if (siteSession(scope.origin) !== scope.session)
       throw new WalletProviderError(4100, "The site's session changed");
   }
 
   /**
-   * End sign requests and signed approvals that a session change made
-   * invalid: a lock, a disconnect, an account change or a network change.
+   * End the sign requests and signed approvals of every site whose session
+   * changed since it asked: a lock, a connect or disconnect, an account
+   * change, or a network change. The provider contract allows no approval to
+   * survive a changed session.
    */
   async function endStale() {
     approvals.endWhere(
       "The site's session changed",
-      (view) =>
-        view.kind === "sign" &&
-        !mayUse(view.origin, view.networkId, view.account),
+      (view, asked) =>
+        view.kind === "sign" && asked !== siteSession(view.origin),
     );
     const { networkHash: current } = networks.selected();
     await signatures.retire(
       (approval) =>
         approval.networkHash !== current ||
-        !mayUse(approval.origin, approval.networkId, approval.account),
+        approval.session !== siteSession(approval.origin),
     );
   }
 
@@ -493,6 +499,7 @@ export function createProvider({
     await approvals.requestSign({
       origin,
       documentId,
+      session: scope.session,
       networkId: scope.networkId,
       account: account.address,
       transaction: summary,

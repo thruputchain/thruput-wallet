@@ -200,6 +200,7 @@ describe("approvals", () => {
     const decision = approvals.requestSign({
       ...request(),
       account: "a",
+      session: "session",
       transaction,
     });
     await vi.waitFor(() => expect(openWindow).toHaveBeenCalled());

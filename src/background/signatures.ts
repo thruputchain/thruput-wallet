@@ -14,6 +14,11 @@ export interface SignedScope {
   networkHash: string;
   /** The signing account address, base58. */
   account: string;
+  /**
+   * The site's session when it asked: its network and connected accounts.
+   * Any change to the session retires the approval.
+   */
+  session: string;
 }
 
 /**
@@ -89,7 +94,8 @@ export function createSignedApprovals({
         entry.origin === scope.origin &&
         entry.networkId === scope.networkId &&
         entry.networkHash === scope.networkHash &&
-        entry.account === scope.account;
+        entry.account === scope.account &&
+        entry.session === scope.session;
       if (!live(item.get()).some(matches)) return null;
       let taken: SignedApproval | null = null;
       // Find and remove in one queued update, so that it is atomic.

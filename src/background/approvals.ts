@@ -20,6 +20,8 @@ export const REJECTION_COOLDOWN_MS = 60_000;
 interface Pending {
   view: ApprovalView;
   documentId: string;
+  /** The site's session when it asked, for sign requests. */
+  session?: string;
   windowId?: number;
   timer: ReturnType<typeof setTimeout>;
   /** Connect approvals get the chosen account IDs; sign approvals ignore them. */
@@ -33,7 +35,7 @@ type WithoutId<V> = V extends unknown ? Omit<V, "id"> : never;
 type Details = WithoutId<ApprovalView>;
 
 /** What a site asks for, and the document that asks. */
-type Request<V extends ApprovalView> = Omit<V, "id" | "kind"> & {
+type SiteRequest<V extends ApprovalView> = Omit<V, "id" | "kind"> & {
   documentId: string;
 };
 
@@ -107,9 +109,12 @@ export function createApprovals({
   }
 
   /** End every waiting approval that matches. */
-  function endWhere(message: string, matches: (view: ApprovalView) => boolean) {
+  function endWhere(
+    message: string,
+    matches: (view: ApprovalView, session?: string) => boolean,
+  ) {
     for (const [id, approval] of [...pending])
-      if (matches(approval.view)) reject(id, message);
+      if (matches(approval.view, approval.session)) reject(id, message);
   }
 
   // Windows that closed before the wallet learned their ID. A user can close
@@ -131,11 +136,6 @@ export function createApprovals({
       }
     });
 
-  /**
-   * Open the approval window and wait for the user. Resolves with the chosen
-   * account IDs; rejects with provider error 4001 when the request ends
-   * otherwise.
-   */
   /** Throw unless a site may open a new approval now. */
   function assertCanRequest(origin: string) {
     if (coolingDown(origin))
@@ -153,7 +153,16 @@ export function createApprovals({
         );
   }
 
-  async function open(details: Details, documentId: string): Promise<string[]> {
+  /**
+   * Open the approval window and wait for the user. Resolves with the chosen
+   * account IDs; rejects with provider error 4001 when the request ends
+   * otherwise.
+   */
+  async function open(
+    details: Details,
+    documentId: string,
+    session?: string,
+  ): Promise<string[]> {
     assertCanRequest(details.origin);
 
     const id = crypto.randomUUID();
@@ -161,6 +170,7 @@ export function createApprovals({
       pending.set(id, {
         view: { ...details, id },
         documentId,
+        ...(session !== undefined && { session }),
         resolve: onApprove,
         reject: onEnd,
         timer: setTimeout(
@@ -197,15 +207,19 @@ export function createApprovals({
     requestConnect: ({
       documentId,
       ...details
-    }: Request<ConnectApprovalView>) =>
+    }: SiteRequest<ConnectApprovalView>) =>
       open({ ...details, kind: "connect" }, documentId),
 
-    /** Ask the user to sign a transaction. Resolves when they approve. */
+    /**
+     * Ask the user to sign a transaction. Resolves when they approve.
+     * `session` is the site's session; a change to it ends the request.
+     */
     async requestSign({
       documentId,
+      session,
       ...details
-    }: Request<SignApprovalView>): Promise<void> {
-      await open({ ...details, kind: "sign" }, documentId);
+    }: SiteRequest<SignApprovalView> & { session: string }): Promise<void> {
+      await open({ ...details, kind: "sign" }, documentId, session);
     },
 
     /** The approval for the window that shows it. */

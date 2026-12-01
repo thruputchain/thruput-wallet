@@ -1226,6 +1226,25 @@ describe("signing", () => {
     );
   });
 
+  it("ends a waiting request and retires signatures when the site's session changes, though it keeps the account", async () => {
+    const setup = await connected();
+    const result = await signed(setup);
+    const { reply } = await askToSign(setup);
+
+    // The site gains a second account: it can still use the first one.
+    await setup.accounts.addAccount("Second");
+    await setup.connections.grant(
+      "futurenet",
+      ORIGIN,
+      setup.accounts.list().map((account) => account.address),
+    );
+    await setup.provider.publish();
+    expect((await reply).error).toMatchObject({ code: 4001 });
+    expect((await submit(setup, result.signedTransaction)).error).toMatchObject(
+      { code: 4100 },
+    );
+  });
+
   it("retires signatures when the site disconnects", async () => {
     const setup = await connected();
     const result = await signed(setup);
