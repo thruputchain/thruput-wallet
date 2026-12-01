@@ -24,7 +24,7 @@
 - `src/entrypoints/` holds the WXT entrypoints, `src/background/` the background modules (one file per module), `src/shared/` code that several contexts use, and `src/ui/` the React screens and shared components.
 - WXT auto-imports are off (`imports: false`). Import `browser` from `wxt/browser` and helpers from `wxt/utils/*`.
 - Both browsers build MV3. Chrome runs the background as a service worker; Firefox runs it as an event page. Do not depend on either one.
-- Keys, RPC and storage live only in the background. UI pages talk to it through one typed message API: add an operation to `src/shared/messages.ts` (input schema and output type), add its handler in `src/background/handlers.ts`, and call it with `callWallet` from `src/shared/wallet.ts`.
+- Keys, RPC and storage live only in the background. ESLint refuses background imports from the UI, the page entrypoints and shared code. UI pages talk to it through one typed message API: add an operation to `src/shared/messages.ts` (input schema and output type), add its handler in `src/background/handlers.ts`, and call it with `callWallet` from `src/shared/wallet.ts`.
 - Background modules are factories (`createStore`, `createSession`, ...) wired in `src/background/index.ts`. Each storage key has one owner module, registered with `store.item`. A change to a stored shape needs a migration in `createStore`.
 - Async work that has an effect reads `session.epoch()` before it starts and calls `session.assertEpoch` before the effect.
 - UI lives in `src/ui/`: `App.tsx` picks onboarding, unlock or the main screens from `getState`. Read state with `useWalletState`/`useLoadedState` and change it with `useWalletAction(op)` (`src/ui/wallet.ts`). Never call RPC from the UI. Mutations use `gcTime: 0` because some results are secrets.
@@ -43,8 +43,9 @@
 ## End-to-end tests
 
 - `npm run e2e:build`, then `npm run e2e` (Chromium) or `npm run e2e:firefox`. They need the `thruput` CLI 0.48.1 on PATH with its devnode installed (`thruput toolchain install`). Set `CHROMIUM_PATH` to use a system Chromium instead of Playwright's.
-- `startWallet` in `e2e/harness.ts` starts the node with `@thruputchain/testkit` (`createLocalScenario`): its own folders and a free port, so it never collides with a default `thruput node` on 9545. It sets `ramDatabaseBytes` to 1 GiB, because the devnode reserves 15 GiB by default and CI runners have 7 GiB. Accounts outside the wallet are named testkit actors, funded at genesis: use `setup.scenario.actor(name)` and `setup.scenario.view`.
-- `startWallet` also starts the dapp server and a browser with a new wallet on that node. Each test file calls it once.
+- `e2e/harness.ts` starts the node with `@thruputchain/testkit` (`createLocalScenario`): its own folders and a free port, so it never collides with a default `thruput node` on 9545. It sets `ramDatabaseBytes` to 1 GiB, because the devnode reserves 15 GiB by default and CI runners have 7 GiB. Accounts outside the wallet are named testkit actors, funded at genesis: use `setup.scenario.actor(name)` and `setup.scenario.view`.
+- `startEnvironment` starts the node, the dapp server and a browser with a new, empty wallet; the onboarding tests use it. `startWallet` calls `startEnvironment`, then creates a wallet with wallet operations; the other test files use it. Each test file starts its own environment once.
+- `callWallet` takes its types from the message API. `a11y.e2e.ts` runs axe (WCAG 2.1 A and AA) on each main screen and approval window, in both color schemes in Chromium.
 - `e2e/browsers.ts` drives Chromium with Playwright and Firefox with Selenium (temporary add-on, fixed extension UUID). Write flows against its `WalletBrowser` interface, so they run in both.
 - The test dapp in `e2e/dapp/` uses `@thruputchain/react`. Tests read elements by `data-testid`.
 - Never stop a `thruput node` that you did not start.

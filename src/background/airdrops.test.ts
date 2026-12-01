@@ -1,9 +1,14 @@
 import {
+  addressFromBase58,
+  createThruputClient,
+  defineCluster,
   ThruputError,
   toHex0x,
+  type AirdropResponse,
   type CoreThruputClient,
+  type FundingStoppedContext,
 } from "@thruputchain/client";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeBrowser } from "wxt/testing/fake-browser";
 import { createAirdrops } from "./airdrops";
 import type { NetworksModule } from "./networks";
@@ -49,7 +54,7 @@ async function start() {
   return { airdrops, request, saved };
 }
 
-const stopped = (lastResponse?: unknown) =>
+const stopped = (lastResponse?: AirdropResponse) =>
   new ThruputError("fundingStopped", "stopped", {
     context: {
       request: {
@@ -58,7 +63,7 @@ const stopped = (lastResponse?: unknown) =>
         networkHash: new Uint8Array(32),
       },
       ...(lastResponse !== undefined && { lastResponse }),
-    } as never,
+    } satisfies FundingStoppedContext,
   });
 
 describe("airdrops", () => {
@@ -110,19 +115,10 @@ describe("airdrops", () => {
       "the node is on another chain",
       Object.assign(stopped(), {
         cause: new ThruputError("rpcIncompatible", "network", {
-          context: { kind: "network" } as never,
+          context: { kind: "network" },
         }),
       }),
       "does not match",
-    ],
-    [
-      "the node stopped advertising the faucet",
-      Object.assign(stopped(), {
-        cause: new ThruputError("rpcIncompatible", "method", {
-          context: { kind: "method" } as never,
-        }),
-      }),
-      "not available",
     ],
     [
       "the receipt proves the transfer failed",
@@ -194,7 +190,8 @@ describe("airdrops", () => {
     request.mockRejectedValue(
       stopped({
         attemptStatus: "pending",
-        retryAfterSeconds: 30,
+        recipient: addressFromBase58(ACCOUNT),
+        retryAfterSeconds: 30n,
         rawAmount: 1n,
       }),
     );
@@ -240,5 +237,108 @@ describe("airdrops", () => {
     await airdrops.endNetwork();
     selected = before;
     expect(airdrops.hasUnfinished(ACCOUNT)).toBe(false);
+  });
+});
+
+/**
+ * The real SDK `requestAirdrop` against a fake HTTP endpoint, so that each
+ * failure has the shape the SDK really gives it.
+ */
+describe("airdrops with the SDK", () => {
+  const OTHER_HASH = "4uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofM";
+  const METHODS = [
+    "faucet_requestAirdrop",
+    "getNetworkInfo",
+    "getTransactionReceipt",
+    "getTransactionStatus",
+    "getVersionInfo",
+  ];
+  let served: { networkHash: string; methods: string[] };
+  let faucetCalls: number;
+
+  beforeEach(() => {
+    served = { networkHash: HASH, methods: METHODS };
+    faucetCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: { body: string }) => {
+        const { id, method } = JSON.parse(init.body) as {
+          id: number;
+          method: string;
+        };
+        const results: Record<string, unknown> = {
+          getVersionInfo: {
+            wireFormat: "14.7.0",
+            supportedMethods: served.methods,
+            implementation: "0.48.0",
+            commitHash: "78e09ba6d3cc29cf0b6ab711f190469dfcc8c207",
+            releaseVersion: "0.1.38",
+            bundleManifestDigest:
+              "sha256:3e2c5608d6a84b0da2079ea32da1a4ec2962d9835d9ae808340e9e74af10df66",
+          },
+          getNetworkInfo: { networkHash: served.networkHash },
+          // The faucet is busy: no transaction yet.
+          faucet_requestAirdrop: {
+            attemptStatus: "pending",
+            recipient: ACCOUNT,
+            rawAmount: "100000000",
+            retryAfterSeconds: "30",
+          },
+        };
+        if (method === "faucet_requestAirdrop") faucetCalls++;
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id, result: results[method] }),
+          { headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function startWithSdk() {
+    const client = await createThruputClient({
+      cluster: defineCluster({
+        rpcUrl: "https://rpc.example/",
+        capabilities: [],
+      }),
+    });
+    const store = createStore();
+    const airdrops = createAirdrops({
+      store,
+      networks: {
+        selected: () => selected,
+        list: () => [selected],
+        client: async () => client,
+      } as unknown as NetworksModule,
+    });
+    await store.load();
+    return airdrops;
+  }
+
+  it("says the faucet is not available when the endpoint does not list it", async () => {
+    served.methods = METHODS.filter((m) => m !== "faucet_requestAirdrop");
+    const airdrops = await startWithSdk();
+    await expect(airdrops.request(ACCOUNT)).rejects.toThrow("not available");
+    // The SDK refused before the faucet, from the endpoint's method list.
+    expect(faucetCalls).toBe(0);
+    expect(airdrops.hasUnfinished(ACCOUNT)).toBe(false);
+  });
+
+  it("does not ask the faucet of another network", async () => {
+    const airdrops = await startWithSdk();
+    served.networkHash = OTHER_HASH;
+    await expect(airdrops.request(ACCOUNT)).rejects.toThrow("does not match");
+    expect(faucetCalls).toBe(0);
+    expect(airdrops.hasUnfinished(ACCOUNT)).toBe(false);
+  });
+
+  it("keeps the nonce while the faucet is busy, and says when to ask again", async () => {
+    const airdrops = await startWithSdk();
+    await expect(airdrops.request(ACCOUNT)).rejects.toThrow(
+      "Ask again in 30 seconds",
+    );
+    expect(faucetCalls).toBe(1);
+    expect(airdrops.hasUnfinished(ACCOUNT)).toBe(true);
   });
 });

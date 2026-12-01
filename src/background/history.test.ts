@@ -1,7 +1,6 @@
 import {
   addressFromBase58,
   hashFromBase58,
-  ThruputError,
   toBase58,
   type CoreThruputClient,
 } from "@thruputchain/client";
@@ -12,6 +11,7 @@ import { createHistory } from "./history";
 import type { NetworksModule } from "./networks";
 import type { PreviewsModule } from "./previews";
 import type { TokensModule } from "./tokens";
+import { historyUnavailable } from "./fixtures/sdk-errors";
 
 const actions = vi.hoisted(() => ({
   getContractEvents: vi.fn(),
@@ -273,12 +273,7 @@ describe("history", () => {
 
   it("ends a source where the node no longer keeps history", async () => {
     client.getTransactionsByRootAddress.mockRejectedValue(
-      new ThruputError("nativeRpcError", "history unavailable", {
-        context: {
-          kind: "historyUnavailable",
-          data: { kind: "historyUnavailable", oldestIndexedBlockHeight: 7n },
-        } as never,
-      }),
+      historyUnavailable("getTransactionsByRootAddress", 7n),
     );
     const page = await setup().page(ACCOUNT, {
       transactions: "tx-2",

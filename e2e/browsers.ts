@@ -13,6 +13,8 @@ export interface Page {
   click(buttonText: string): Promise<void>;
   /** Type into the field with this label. */
   fill(label: string, value: string): Promise<void>;
+  /** Tick the checkbox with this label. */
+  check(label: string): Promise<void>;
   /** Choose an option, by its text, in the select with this label. */
   select(label: string, option: string): Promise<void>;
   /** The text of the element with this `data-testid`. */
@@ -24,6 +26,11 @@ export interface Page {
   /** Close the page, as the user would. */
   close(): Promise<void>;
   isClosed(): Promise<boolean>;
+  /**
+   * Show the page in a light or dark color scheme. Only Chromium can switch
+   * a running page; Firefox keeps its default scheme.
+   */
+  colorScheme?(scheme: "light" | "dark"): Promise<void>;
 }
 
 /** A browser with the wallet extension installed. */
@@ -94,6 +101,7 @@ async function launchChromium(): Promise<WalletBrowser> {
       }
     },
     fill: (label, value) => page.getByLabel(label, { exact: true }).fill(value),
+    check: (label) => page.getByLabel(label, { exact: true }).check(),
     select: async (label, option) => {
       await page
         .getByLabel(label, { exact: true })
@@ -107,6 +115,7 @@ async function launchChromium(): Promise<WalletBrowser> {
     },
     close: () => page.close(),
     isClosed: async () => page.isClosed(),
+    colorScheme: (scheme) => page.emulateMedia({ colorScheme: scheme }),
   });
 
   async function waitForPage(urlPart: string): Promise<Page> {
@@ -232,6 +241,19 @@ async function launchFirefox(): Promise<WalletBrowser> {
         const field = driver.findElement(By.id(id));
         await field.clear();
         await field.sendKeys(value);
+      },
+      async check(label) {
+        await focus();
+        const element = await driver.wait(
+          until.elementLocated(
+            By.xpath(`//label[normalize-space()='${label}']`),
+          ),
+          ELEMENT_TIMEOUT_MS,
+        );
+        const id = await element.getAttribute("for");
+        if (!id) throw new Error(`The label ${label} names no field`);
+        const box = driver.findElement(By.id(id));
+        if (!(await box.isSelected())) await box.click();
       },
       async select(label, option) {
         await focus();

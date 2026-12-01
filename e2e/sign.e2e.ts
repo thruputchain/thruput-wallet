@@ -50,12 +50,9 @@ describe(`sign and submit (${BROWSER})`, () => {
   function waitForOutcome(hash: string) {
     return waitFor(
       async () =>
-        (
-          await callWallet<{ hash: string; state: string }[]>(
-            setup.wallet,
-            "listTransactions",
-          )
-        ).some((entry) => entry.hash === hash && entry.state === "succeeded"),
+        (await callWallet(setup.wallet, "listTransactions")).some(
+          (entry) => entry.hash === hash && entry.state === "succeeded",
+        ),
       "the wallet to record the outcome",
     );
   }
@@ -108,7 +105,7 @@ describe(`sign and submit (${BROWSER})`, () => {
     const receipt = await client.waitForTransactionReceipt(
       hashFromBase58(hash),
     );
-    expect(receipt).toBeDefined();
+    expect(toBase58(receipt.transactionHash)).toBe(hash);
     await waitForOutcome(hash);
 
     await dapp.click("Submit");

@@ -3,7 +3,15 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize, sep } from "node:path";
 import { createLocalScenario, type LocalScenario } from "@thruputchain/testkit";
-import type { WalletAccount, WalletState } from "@/shared/messages";
+import {
+  createUiRequest,
+  type Operation,
+  type OperationInput,
+  type OperationOutputs,
+  type UiResponse,
+  type WalletAccount,
+} from "@/shared/messages";
+import type { InputArgs } from "@/shared/wallet";
 import { launch, type Page, type WalletBrowser } from "./browsers";
 
 /**
@@ -97,51 +105,54 @@ export async function waitFor<T>(
 }
 
 /**
- * Call a wallet operation from an extension page, as the UI does. Throws the
- * wallet error message on failure.
+ * Call a wallet operation from an extension page, as the UI does. The
+ * operation's name types its input and output, from the message API. Throws
+ * the wallet error message on failure.
  */
-export async function callWallet<T>(
+export async function callWallet<O extends Operation>(
   page: Page,
-  op: string,
-  input?: unknown,
-): Promise<T> {
-  const result = await page.evaluate<{
-    ok: boolean;
-    value: T;
-    error?: { code: string; message: string };
-  }>(
+  op: O,
+  ...args: InputArgs<O>
+): Promise<OperationOutputs[O]> {
+  const request = createUiRequest(op, args[0] as OperationInput<O>);
+  const result = await page.evaluate<UiResponse<OperationOutputs[O]>>(
     `const api = globalThis.browser ?? globalThis.chrome;
-     return api.runtime.sendMessage({
-       type: "thruput-wallet/request",
-       op: ${JSON.stringify(op)},
-       input: ${JSON.stringify(input)},
-     });`,
+     return api.runtime.sendMessage(${JSON.stringify(request)});`,
   );
   if (!result.ok)
-    throw new Error(`${op}: ${result.error?.code}: ${result.error?.message}`);
+    throw new Error(`${op}: ${result.error.code}: ${result.error.message}`);
   return result.value;
 }
 
-/** A browser with a set-up wallet, a local node and the test dapp. */
-export interface WalletSetup {
+/** The wallet's password in every test. */
+export const PASSWORD = "correct horse";
+
+/** A local node, the test dapp and a browser with the wallet installed. */
+export interface Environment {
   /** The local node, its client and the funded actors outside the wallet. */
   scenario: LocalScenario<ActorName>;
   browser: WalletBrowser;
-  /** The wallet tab, for wallet operations. */
+  /** The wallet tab that the extension opens on install. */
   wallet: Page;
-  /** The wallet's first account. */
-  account: WalletAccount;
   /** The dapp URL for the local node. */
   dappUrl: string;
   /** Stop everything. Tries every step, even when one fails. */
   stop(): Promise<void>;
 }
 
+/** A browser with a set-up wallet, a local node and the test dapp. */
+export interface WalletSetup extends Environment {
+  /** The wallet's first account. */
+  account: WalletAccount;
+}
+
 /**
- * Start a node, the dapp server and a browser, then set up the wallet as a
- * user would: a new wallet on the local node's network.
+ * Start a node, the dapp server and a browser with the wallet installed. The
+ * wallet is new: onboarding shows in its tab.
  */
-export async function startWallet(browserName: string): Promise<WalletSetup> {
+export async function startEnvironment(
+  browserName: string,
+): Promise<Environment> {
   const started = await Promise.allSettled([
     startNode(),
     serveDapp(),
@@ -167,35 +178,40 @@ export async function startWallet(browserName: string): Promise<WalletSetup> {
   try {
     for (const result of started)
       if (result.status === "rejected") throw result.reason;
-    const wallet = await browser!.walletPage();
-    const { mnemonic } = await callWallet<{ mnemonic: string }>(
-      wallet,
-      "generateMnemonic",
-    );
-    await callWallet(wallet, "createWallet", {
-      mnemonic,
-      password: "correct horse",
-    });
-    const preview = await callWallet<{ rpcUrl: string; networkHash: string }>(
-      wallet,
-      "previewNetwork",
-      { rpcUrl: scenario!.local.rpcUrl },
-    );
-    const state = await callWallet<WalletState>(wallet, "addNetwork", {
-      name: "E2E node",
-      rpcUrl: preview.rpcUrl,
-      networkHash: preview.networkHash,
-    });
     return {
       scenario: scenario!,
       browser: browser!,
-      wallet,
-      account: state.accounts[0]!,
+      wallet: await browser!.walletPage(),
       dappUrl: `${dapp!.url}?rpc=${encodeURIComponent(scenario!.local.rpcUrl)}`,
       stop,
     };
   } catch (error) {
     await stop().catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * Start the environment, then set up the wallet with wallet operations: a
+ * new wallet on the local node's network.
+ */
+export async function startWallet(browserName: string): Promise<WalletSetup> {
+  const environment = await startEnvironment(browserName);
+  try {
+    const { wallet, scenario } = environment;
+    const { mnemonic } = await callWallet(wallet, "generateMnemonic");
+    await callWallet(wallet, "createWallet", { mnemonic, password: PASSWORD });
+    const preview = await callWallet(wallet, "previewNetwork", {
+      rpcUrl: scenario.local.rpcUrl,
+    });
+    const state = await callWallet(wallet, "addNetwork", {
+      name: "E2E node",
+      rpcUrl: preview.rpcUrl,
+      networkHash: preview.networkHash,
+    });
+    return { ...environment, account: state.accounts[0]! };
+  } catch (error) {
+    await environment.stop().catch(() => undefined);
     throw error;
   }
 }
@@ -233,6 +249,15 @@ export async function waitForApproval(
 export async function decide(approval: Page, button: string) {
   await approval.click(button);
   await waitFor(() => approval.isClosed(), "the approval window to close");
+}
+
+/** Wait until a page shows this text. */
+export function waitForBody(page: Page, text: string) {
+  return waitFor(
+    async () => (await page.bodyText()).includes(text),
+    `the page to show "${text}"`,
+    { context: () => page.bodyText() },
+  );
 }
 
 /** Wait until a dapp element has the expected text. */

@@ -8,7 +8,8 @@ import {
   type UiResponse,
 } from "./messages";
 
-type InputArgs<O extends Operation> =
+/** An operation's input as arguments: none when it takes no input. */
+export type InputArgs<O extends Operation> =
   OperationInput<O> extends undefined ? [] : [input: OperationInput<O>];
 
 /**
