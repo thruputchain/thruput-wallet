@@ -128,10 +128,13 @@ function Welcome({
 }) {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  // An error from before the user chose shows only until they choose.
+  const [chose, setChose] = useState(false);
 
   /** Start a choice, and show its error here if it fails. */
   async function choose(start: () => Promise<void>) {
     setBusy(true);
+    setChose(true);
     setError(undefined);
     try {
       await start();
@@ -171,8 +174,10 @@ function Welcome({
           Restore from a recovery phrase
         </Button>
       </div>
-      {(error ?? initialError) && (
-        <Notice tone="error">{error ?? initialError}</Notice>
+      {(error ?? (chose ? undefined : initialError)) && (
+        <Notice tone="error">
+          {error ?? (chose ? undefined : initialError)}
+        </Notice>
       )}
     </section>
   );

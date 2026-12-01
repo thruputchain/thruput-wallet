@@ -352,6 +352,7 @@ function HistoryRow({ item }: { item: HistoryItem }) {
             <ExternalLink
               className={LINK}
               href={explorerLink(explorer, `/address/${item.from}`)}
+              label={`The sender, ${show(item.from)}, in the explorer`}
             >
               <span className="font-mono">{shorten(show(item.from))}</span>
             </ExternalLink>
