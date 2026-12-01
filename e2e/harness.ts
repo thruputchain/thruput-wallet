@@ -7,8 +7,8 @@ import type { WalletAccount, WalletState } from "@/shared/messages";
 import { launch, type Page, type WalletBrowser } from "./browsers";
 
 /**
- * Accounts outside the wallet that the tests use, each funded at genesis
- * with 100 native tokens. The seed makes them the same on every run.
+ * Accounts outside the wallet that the tests use, each with a genesis
+ * allocation of 100 native tokens. Account storage takes a small part. The seed makes them the same on every run.
  */
 const ACTORS = {
   sender: { initialStorageTokens: 1_000_000_000n },

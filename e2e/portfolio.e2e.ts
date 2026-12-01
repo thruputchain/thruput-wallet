@@ -94,7 +94,8 @@ describe(`portfolio and sends (${BROWSER})`, () => {
         },
       }),
     });
-    // A mint, then a transfer, so the history shows it as received.
+    // A mint, then a transfer, in one transaction. The wallet gets only the
+    // transfer, so the history shows it as received.
     await issuer.call([
       ERC20.v0_1.mint.call({
         address: deployment.address,
