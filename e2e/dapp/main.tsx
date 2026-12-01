@@ -8,13 +8,11 @@ import {
   prepareContractDeployment,
   rv32Contract,
   toBase58,
-  toHex0x,
   walletGasLimit,
   type Invocation,
   type TransactionReceipt,
 } from "@thruputchain/client";
 import { DefaultWallet, ERC20 } from "@thruputchain/client/contracts";
-import { serializeTransaction } from "@thruputchain/client/transaction";
 import {
   MAX_DEFAULT_WALLET_CALLS,
   parseSubmitTransactionResult,
@@ -91,8 +89,9 @@ function succeeded(receipt: TransactionReceipt): boolean {
 }
 
 /**
- * Save signed evidence before the wallet broadcasts it, as an app must, so
- * that a reload can observe the original hash instead of signing again.
+ * Save signed evidence before the wallet broadcasts it. This shows the
+ * pattern that an app needs: after a reload, it observes the saved hash
+ * instead of signing again. The test dapp itself does not restore it.
  */
 function savePending(pending: PendingWalletTransaction) {
   localStorage.setItem(
@@ -111,9 +110,8 @@ function savePending(pending: PendingWalletTransaction) {
  * an app would. `?rpc=` is the RPC URL of the test node. Elements that tests
  * read have a `data-testid`.
  *
- * Most flows use the SDK adapter, which checks each wallet result. A few use
- * the raw provider on purpose, to test the wallet's own checks: the adapter
- * would refuse those requests before they reach the wallet.
+ * Every flow uses the SDK adapter, which checks each wallet result, except
+ * the second submission: only the raw provider can send it (see `submit`).
  */
 function App() {
   const wallet = useWallet();
@@ -251,33 +249,34 @@ function App() {
       const calls = Array.from({ length: MAX_DEFAULT_WALLET_CALLS }, () =>
         selfTransfer(address),
       );
-      const { values } = await walletClient.executeCallsAndWait(
-        {
-          calls,
-          gasLimit: walletGasLimit(
-            calls.map((call) => call.invocation),
-            WALLET_OVERHEAD,
-          ),
-        },
-        { onSigned },
-      );
-      return `executed ${values.length} calls`;
+      const { transactionHash, values } =
+        await walletClient.executeCallsAndWait(
+          {
+            calls,
+            gasLimit: walletGasLimit(
+              calls.map((call) => call.invocation),
+              WALLET_OVERHEAD,
+            ),
+          },
+          { onSigned },
+        );
+      return `executed ${toBase58(transactionHash)} with ${values.length} results`;
     });
 
   /**
-   * Ask the wallet to sign one call more than it can show. The SDK refuses
-   * to build this batch, so the dapp builds the root itself and sends it
-   * through the raw provider: the wallet must refuse it.
+   * Ask the wallet to sign one call more than it can show: the wallet must
+   * refuse it. The SDK's batch builders refuse more than 16 calls, so the
+   * dapp builds the root with the generated DefaultWallet binding.
    */
   const signOversizedBatch = () =>
     run(async () => {
-      const { walletClient, provider, address } = connected();
+      const { walletClient, address } = connected();
       const transfer = selfTransfer(address).invocation;
       const prepared = await walletClient.prepareExecution({
         invocation: transfer,
         gasLimit: gasAmount(1_000_000n),
       });
-      const transaction = {
+      await walletClient.signTransaction({
         ...prepared,
         invocation: DefaultWallet.v0_1.execute.invocation(
           addressFromBase58(address),
@@ -289,14 +288,6 @@ function App() {
             ),
           },
         ),
-      };
-      await provider.request({
-        method: "signTransaction",
-        params: {
-          account: address,
-          networkHash: wallet.networkHash,
-          transaction: toHex0x(serializeTransaction(transaction)),
-        },
       });
       return "signed";
     });

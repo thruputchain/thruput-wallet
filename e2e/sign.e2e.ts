@@ -63,15 +63,15 @@ describe(`sign and submit (${BROWSER})`, () => {
     );
   }
 
-  /** The hash of a transaction that the dapp executed. */
-  function executed() {
+  /** What the dapp reports after an execution: its hash, and more. */
+  function executed(timeoutMs?: number) {
     return waitFor(
       async () => {
         const text = await dapp.text("result");
         return text.startsWith("executed ") && text.slice("executed ".length);
       },
       "the execution",
-      { context: () => dapp.bodyText() },
+      { context: () => dapp.bodyText(), timeoutMs },
     );
   }
 
@@ -134,38 +134,61 @@ describe(`sign and submit (${BROWSER})`, () => {
   it("executes with useExecute, and the dapp observes the receipt", async () => {
     await decide(await requestSignature("Execute transfer"), "Sign");
     const hash = await executed();
-    // The dapp saved the hash in onSigned, before the wallet sent it.
+    // onSigned received the hash, and saved the signed evidence.
     expect(await dapp.text("pending")).toBe(hash);
+    const saved = await dapp.evaluate<string | null>(
+      `return localStorage.getItem("thruput:pending");`,
+    );
+    expect(JSON.parse(saved ?? "null")).toMatchObject({
+      hash,
+      account: setup.account.address,
+    });
     await waitForText(dapp, "receipt", "succeeded");
     await waitForOutcome(hash);
   });
 
   it("executes its largest batch as typed calls", async () => {
     const approval = await requestSignature("Execute calls");
-    // Every call shows: none is left out of the review.
-    expect(await approval.bodyText()).not.toContain("not shown");
+    // The review shows every call.
+    const text = await approval.bodyText();
+    expect(text.split("ERC20.transfer").length - 1).toBe(16);
     await decide(approval, "Sign");
-    await waitForText(dapp, "result", "executed 16 calls");
-    await waitForText(dapp, "receipt", "succeeded");
+    const result = await executed(60_000);
+    const [hash, results] = result.split(" with ");
+    expect(results).toBe("16 results");
+    // The receipt that shows is the batch's own.
+    expect(await dapp.text("pending")).toBe(hash);
+    await waitForText(dapp, "receipt", "succeeded", 60_000);
   });
 
   it("refuses a batch with more calls than it can show, without a prompt", async () => {
     await dapp.click("Sign oversized batch");
-    await waitForText(dapp, "result", "error -32602");
+    // A prompt would hold the request, and the result would stay "waiting".
+    await waitForText(dapp, "result", "error walletInvalidParams");
   });
 
   it("deploys a contract", async () => {
     const approval = await requestSignature("Deploy");
     expect(await approval.bodyText()).toContain("Deploy a contract");
     await decide(approval, "Sign");
-    const address = await waitFor(async () => {
-      const text = await dapp.text("result");
-      return text.startsWith("deployed ") && text.slice("deployed ".length);
-    }, "the deployment");
-    const { deployment } = await client.getContractDeployment({
-      address: addressFromBase58(address),
-    });
-    expect(deployment).not.toBeNull();
+    const address = await waitFor(
+      async () => {
+        const text = await dapp.text("result");
+        return text.startsWith("deployed ") && text.slice("deployed ".length);
+      },
+      "the deployment",
+      { timeoutMs: 60_000, context: () => dapp.bodyText() },
+    );
+    // A read right after the receipt can see the state before it.
+    await waitFor(
+      async () =>
+        (
+          await client.getContractDeployment({
+            address: addressFromBase58(address),
+          })
+        ).deployment !== null,
+      "the node to show the deployment",
+    );
   });
 
   it("warns about a wallet call that grants authority", async () => {

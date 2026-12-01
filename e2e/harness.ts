@@ -49,7 +49,7 @@ export async function waitFor<T>(
     timeoutMs = 20_000,
     context,
   }: {
-    timeoutMs?: number;
+    timeoutMs?: number | undefined;
     /** Extra detail for the failure message, such as the page's text. */
     context?: () => Promise<string>;
   } = {},
@@ -207,10 +207,15 @@ export async function decide(approval: Page, button: string) {
 }
 
 /** Wait until a dapp element has the expected text. */
-export function waitForText(page: Page, testId: string, expected: string) {
+export function waitForText(
+  page: Page,
+  testId: string,
+  expected: string,
+  timeoutMs?: number,
+) {
   return waitFor(
     async () => (await page.text(testId)) === expected,
     `${testId} to be "${expected}"`,
-    { context: () => page.bodyText() },
+    { context: () => page.bodyText(), timeoutMs },
   );
 }
