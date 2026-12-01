@@ -11,6 +11,7 @@ import {
   type UiResponse,
   type WalletAccount,
 } from "@/shared/messages";
+import type { InputArgs } from "@/shared/wallet";
 import { launch, type Page, type WalletBrowser } from "./browsers";
 
 /**
@@ -111,9 +112,9 @@ export async function waitFor<T>(
 export async function callWallet<O extends Operation>(
   page: Page,
   op: O,
-  input?: OperationInput<O>,
+  ...args: InputArgs<O>
 ): Promise<OperationOutputs[O]> {
-  const request = createUiRequest(op, input as OperationInput<O>);
+  const request = createUiRequest(op, args[0] as OperationInput<O>);
   const result = await page.evaluate<UiResponse<OperationOutputs[O]>>(
     `const api = globalThis.browser ?? globalThis.chrome;
      return api.runtime.sendMessage(${JSON.stringify(request)});`,

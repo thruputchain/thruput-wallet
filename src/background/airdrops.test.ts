@@ -320,6 +320,8 @@ describe("airdrops with the SDK", () => {
     served.methods = METHODS.filter((m) => m !== "faucet_requestAirdrop");
     const airdrops = await startWithSdk();
     await expect(airdrops.request(ACCOUNT)).rejects.toThrow("not available");
+    // The SDK refused before the faucet, from the endpoint's method list.
+    expect(faucetCalls).toBe(0);
     expect(airdrops.hasUnfinished(ACCOUNT)).toBe(false);
   });
 

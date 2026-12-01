@@ -57,8 +57,16 @@ describe(`onboarding (${BROWSER})`, () => {
          .map(Number);`,
     );
     expect(positions.length).toBeGreaterThan(0);
-    for (const position of positions)
+    // A wrong word does not pass.
+    const [first, ...rest] = positions;
+    const wrong = words.find((word) => word !== words[first! - 1])!;
+    await wallet.fill(`Word ${first}`, wrong);
+    for (const position of rest)
       await wallet.fill(`Word ${position}`, words[position - 1]!);
+    await wallet.click("Continue");
+    await waitForBody(wallet, "These words do not match");
+
+    await wallet.fill(`Word ${first}`, words[first! - 1]!);
     await wallet.click("Continue");
     await setPassword();
 
