@@ -41,13 +41,20 @@ npm run dev             # Chrome, with reload on change
 npm run dev:firefox     # Firefox
 ```
 
-| Command                | What it does                          |
-| ---------------------- | ------------------------------------- |
-| `npm run typecheck`    | Generate WXT types and run TypeScript |
-| `npm run lint`         | ESLint                                |
-| `npm run lint:firefox` | `web-ext lint` on the Firefox build   |
-| `npm test`             | Unit tests (Vitest)                   |
-| `npm run format`       | Prettier                              |
+| Command                | What it does                                                    |
+| ---------------------- | --------------------------------------------------------------- |
+| `npm run typecheck`    | Generate WXT types and run TypeScript                           |
+| `npm run lint`         | ESLint                                                          |
+| `npm run lint:firefox` | `web-ext lint` on the Firefox build                             |
+| `npm test`             | Unit tests (Vitest)                                             |
+| `npm run format`       | Prettier; `npm run format:check` checks without writing         |
+| `npm run e2e:build`    | Build both browsers and the test dapp for the end-to-end tests  |
+| `npm run e2e`          | End-to-end tests in Chromium; `npm run e2e:firefox` for Firefox |
+| `npm run zip`          | Store packages; `npm run zip:firefox` for Firefox               |
+
+The end-to-end tests start their own local node. They need the `thruput` CLI on `PATH`; [AGENTS.md](AGENTS.md#end-to-end-tests) gives the version and the details.
+
+The extension icons in `public/icon/` are placeholders, made from `assets/icon.svg`.
 
 ## License
 
