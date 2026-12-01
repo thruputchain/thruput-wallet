@@ -744,13 +744,14 @@ describe("signing", () => {
     expect(setup.opened).toEqual([]);
   });
 
-  it("refuses a transaction, calls, grants or arguments that the preview cannot show", async () => {
+  it("refuses a transaction, calls, grants, arguments or text that the preview cannot show", async () => {
     const setup = await connected();
     const summarize = setup.previews.summarize.bind(setup.previews);
     for (const hidden of [
       { omitted: 1 },
       { omittedGrants: 1 },
       { incompleteCalls: 1 },
+      { truncated: true },
       { action: "unknown" as const, calls: [] },
     ]) {
       vi.spyOn(setup.previews, "summarize").mockImplementationOnce(

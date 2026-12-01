@@ -31,16 +31,18 @@ import {
   ERC20Spec,
 } from "@thruputchain/client/contracts";
 import { MAX_DEFAULT_WALLET_CALLS } from "@thruputchain/client/provider";
-import { kAuthTokenMaxLen, type AuthTokenNode } from "@thruputchain/protocol";
+import type { AuthTokenNode } from "@thruputchain/protocol";
 import { NATIVE_DECIMALS, NATIVE_SYMBOL, NATIVE_TOKEN } from "@/shared/tokens";
 import type {
   CallPreview,
   GrantPreview,
   TransactionPreview,
   TransactionSummary,
+  WalletNetwork,
 } from "@/shared/messages";
 import type { AccountsModule } from "./accounts";
 import type { NetworksModule } from "./networks";
+import type { TokensModule } from "./tokens";
 import {
   MAX_SYMBOL,
   shown,
@@ -59,8 +61,6 @@ const PREVIEW_TIMEOUT_MS = 5_000;
 const MAX_ARGUMENTS = 32;
 /** At most this many grant nodes show, over every tree. */
 const MAX_GRANTS = 32;
-/** A full grant payload as hex, with its `0x`. */
-const PAYLOAD_CHARS = 2 + 2 * Number(kAuthTokenMaxLen);
 /** At most this many attached code hashes show. */
 const MAX_ATTACHED = 8;
 /** Contracts and tokens that the background remembers, per kind. */
@@ -150,6 +150,8 @@ const UNREADABLE: TransactionPreview = {
 export interface PreviewsOptions {
   networks: NetworksModule;
   accounts: AccountsModule;
+  /** The tracked tokens, whose names label their addresses. */
+  tracked?: Pick<TokensModule, "list">;
   /** An address in decoded values, as the user sees it. Base58 by default. */
   showAddress?: (address: ContractAddress) => string;
   timeoutMs?: number;
@@ -169,6 +171,7 @@ export interface PreviewsOptions {
 export function createPreviews({
   networks,
   accounts,
+  tracked,
   timeoutMs = PREVIEW_TIMEOUT_MS,
   balanceTimeoutMs = BALANCE_TIMEOUT_MS,
   showAddress = toBase58,
@@ -278,9 +281,15 @@ export function createPreviews({
     );
   }
 
-  /** Names that the user knows, by base58 address. */
-  function names(): Map<string, string> {
+  /**
+   * Names that the user knows on a network, by base58 address: the native
+   * token, the tracked tokens and the accounts. An account's name wins over
+   * a token's, because a token chooses its own name.
+   */
+  function names(network: WalletNetwork): Map<string, string> {
     const map = new Map<string, string>([[NATIVE_TOKEN, "Native token"]]);
+    for (const token of tracked?.list(network) ?? [])
+      map.set(token.address, token.name ?? token.symbol);
     for (const account of accounts.list())
       map.set(account.address, account.name);
     return map;
@@ -299,7 +308,7 @@ export function createPreviews({
         ? connected
         : null;
     const networkHash = current.networkHash ?? "";
-    const named = names();
+    const named = names(current);
     const label = (address: ContractAddress) => named.get(toBase58(address));
     let incompleteCalls = 0;
 
@@ -405,7 +414,7 @@ export function createPreviews({
       return {
         consumer: toBase58(grant.consumer_address),
         consumerName: label(grant.consumer_address) ?? null,
-        payload: formatBytes(grant.payload, limits, PAYLOAD_CHARS),
+        payload: formatBytes(grant.payload, limits),
         children: grant.child_nodes.map(node).filter((child) => child !== null),
       };
     };

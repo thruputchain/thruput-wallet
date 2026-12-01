@@ -85,6 +85,11 @@ function assertReviewable(summary: TransactionSummary) {
       -32602,
       "A call has more or longer arguments than the wallet can show in full",
     );
+  if (preview.truncated)
+    throw new WalletProviderError(
+      -32602,
+      "The transaction is larger than the wallet can show in full",
+    );
   if (blocksLeft === null)
     throw new WalletProviderError(
       -32603,
