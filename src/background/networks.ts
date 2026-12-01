@@ -108,18 +108,33 @@ export function isNetworkChange(error: unknown): boolean {
 }
 
 /**
+ * Why a connection failed, for the user. An endpoint that answers but does
+ * not match what the SDK needs, such as a newer RPC wire format, is not
+ * unreachable.
+ */
+function connectFailure(
+  { name, rpcUrl }: { name: string; rpcUrl: string },
+  error: unknown,
+): string {
+  return isThruputError(error, "rpcIncompatible")
+    ? `${name} at ${rpcUrl} runs an RPC that this wallet version does not support`
+    : `Cannot reach ${name} at ${rpcUrl}`;
+}
+
+/**
  * Connect to an RPC endpoint. With `pin`, the SDK checks that the endpoint has
- * that network hash; see {@link isNetworkChange}.
+ * that network hash; see {@link isNetworkChange}. The connection requires no
+ * optional method: a network whose faucet goes away still works, and
+ * `faucet` says whether it has one.
  */
 export async function connectRpc(
   rpcUrl: string,
   pin: string | null,
-  capabilities: readonly ClusterCapability[],
 ): Promise<RpcIdentity> {
   const client = await createThruputClient({
     cluster: defineCluster({
       rpcUrl,
-      capabilities: [...capabilities],
+      capabilities: [],
       ...(pin !== null && {
         networkHash: toNetworkHash(hashFromBase58(pin)),
       }),
@@ -198,11 +213,7 @@ export function createNetworks({
     const cached = clients.get(key);
     if (!cached) {
       const entry = {
-        identity: connect(
-          network.rpcUrl,
-          network.networkHash,
-          network.capabilities,
-        ),
+        identity: connect(network.rpcUrl, network.networkHash),
         checkedAt: now(),
       };
       clients.set(key, entry);
@@ -252,12 +263,9 @@ export function createNetworks({
   async function status(network: WalletNetwork): Promise<NetworkStatus> {
     let identity: RpcIdentity;
     try {
-      identity = await connect(network.rpcUrl, null, network.capabilities);
-    } catch {
-      return {
-        status: "unreachable",
-        message: `Cannot reach ${network.name} at ${network.rpcUrl}`,
-      };
+      identity = await connect(network.rpcUrl, null);
+    } catch (error) {
+      return { status: "unreachable", message: connectFailure(network, error) };
     }
     let pin = network.networkHash;
     if (pin === null && network.kind === "futurenet") {
@@ -283,11 +291,11 @@ export function createNetworks({
   async function probe(rpcUrl: string) {
     let identity: RpcIdentity;
     try {
-      identity = await connect(rpcUrl, null, []);
-    } catch {
+      identity = await connect(rpcUrl, null);
+    } catch (error) {
       throw new WalletError(
         "unavailable",
-        "Cannot reach a Thruput RPC at this URL",
+        connectFailure({ name: "The Thruput RPC", rpcUrl }, error),
       );
     }
     const capabilities: ClusterCapability[] = identity.faucet
@@ -369,10 +377,7 @@ export function createNetworks({
             "networkChanged",
             `${network.name} has a new network identity. Confirm it in the wallet.`,
           );
-        throw new WalletError(
-          "unavailable",
-          `Cannot reach ${network.name} at ${network.rpcUrl}`,
-        );
+        throw new WalletError("unavailable", connectFailure(network, error));
       }
     },
 
