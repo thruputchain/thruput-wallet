@@ -88,7 +88,7 @@ function assertReviewable(summary: TransactionSummary) {
   if (preview.truncated)
     throw new WalletProviderError(
       -32602,
-      "The transaction is larger than the wallet can show in full",
+      "The wallet cannot show this transaction in full",
     );
   if (blocksLeft === null)
     throw new WalletProviderError(

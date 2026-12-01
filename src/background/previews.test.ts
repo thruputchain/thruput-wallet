@@ -315,10 +315,11 @@ describe("previews", () => {
     ]);
   });
 
-  it("names tracked tokens, and lets account names win", async () => {
+  it("names tracked tokens as tokens, so that none poses as an account", async () => {
     const preview = await setup({
       tracked: [
-        { address: toBase58(TOKEN), symbol: "tUSDC", name: "Test USDC" },
+        // A token may choose any name, such as the name of an account.
+        { address: toBase58(TOKEN), symbol: "tUSDC", name: "Main" },
         { address: toBase58(ME), symbol: "FAKE", name: "Not you" },
       ],
     }).describe(
@@ -327,7 +328,7 @@ describe("previews", () => {
       ]),
     );
     expect(preview.calls[0]).toMatchObject({
-      contractName: "Test USDC",
+      contractName: "tUSDC token",
       arguments: [{ name: "receiver", value: `${shown(ME)} (Main)` }, {}],
     });
   });
@@ -519,6 +520,9 @@ describe("previews", () => {
     expect(formatBytes(new Uint8Array([3, 4, 5]), limits)).toBe("0x03…");
     expect(limits.truncated).toBe(true);
     expect(limits.cuts).toBe(1);
+    // The budget is spent: a later value shows nothing of itself.
+    expect(formatBytes(new Uint8Array(26), limits)).toBe("…");
+    expect(limits.cuts).toBe(2);
   });
 
   it("finds a method's arguments in any interface entry of the spec", async () => {

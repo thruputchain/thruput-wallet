@@ -283,13 +283,14 @@ export function createPreviews({
 
   /**
    * Names that the user knows on a network, by base58 address: the native
-   * token, the tracked tokens and the accounts. An account's name wins over
-   * a token's, because a token chooses its own name.
+   * token, the tracked tokens and the accounts. A tracked token shows as its
+   * symbol and "token", such as "tUSDC token". A symbol cannot claim to be
+   * native, so a token cannot pose as the native token, nor as an account.
    */
   function names(network: WalletNetwork): Map<string, string> {
     const map = new Map<string, string>([[NATIVE_TOKEN, "Native token"]]);
     for (const token of tracked?.list(network) ?? [])
-      map.set(token.address, token.name ?? token.symbol);
+      map.set(token.address, `${token.symbol} token`);
     for (const account of accounts.list())
       map.set(account.address, account.name);
     return map;

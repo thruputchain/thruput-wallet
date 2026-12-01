@@ -224,8 +224,8 @@ export function createTransactions({
     }
     if (tip > BigInt(record.expiryHeight) + EXPIRY_MARGIN)
       return finish(record.hash, "expired", NOTES.expired);
-    if (tip > BigInt(record.expiryHeight)) {
-      // No more sends: the bytes have expired, so the user cannot resend them.
+    if (tip >= BigInt(record.expiryHeight)) {
+      // No more sends: no later block can include the bytes, so the user cannot resend them.
       if (record.dropped) await patch(record.hash, () => ({ dropped: false }));
       return;
     }
@@ -515,7 +515,8 @@ export function createTransactions({
           "Could not reach the network. Try again.",
         );
       }
-      if (tip > BigInt(record.expiryHeight))
+      // The expiry is the last block that can include the transaction.
+      if (tip >= BigInt(record.expiryHeight))
         throw new WalletError(
           "invalidInput",
           "This transaction has expired, so it cannot be sent again",

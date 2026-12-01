@@ -12,8 +12,9 @@ import {
 
 /**
  * The most characters that one preview shows, over all its values: twice the
- * largest transaction, which is its full hex. A real transaction shows in
- * full, and the wallet refuses to sign one that does not.
+ * largest transaction, the length of its full hex. Values that decode to far
+ * more text than their bytes, such as long vectors of booleans, can pass it.
+ * The wallet refuses to sign a preview that it had to cut.
  */
 export const PREVIEW_CHARS = 2 * MAX_UNSIGNED_TRANSACTION_BYTES;
 /** The most characters that one name shows, such as a method or argument. */
@@ -67,7 +68,7 @@ export function createLimits(budget = PREVIEW_CHARS) {
     write: (emit: (part: string) => void) => void,
     limit = Infinity,
   ): string {
-    const room = Math.min(limit, budget - used);
+    const room = Math.max(0, Math.min(limit, budget - used));
     let text = "";
     try {
       write((part) => {
@@ -83,7 +84,8 @@ export function createLimits(budget = PREVIEW_CHARS) {
       truncated = true;
       cuts++;
     }
-    used += text.length;
+    // The ellipsis is not part of the budget, so `used` never passes it.
+    used = Math.min(budget, used + text.length);
     return text;
   }
 
@@ -219,7 +221,9 @@ export function formatValue(
           const entry = definition.union_def.cases.find(
             (candidate) => candidate.name === union.case,
           );
-          emit(fieldName(String(union.case)));
+          const caseName = String(union.case);
+          if (caseName.length > NAME_CHARS) limits.cut();
+          emit(fieldName(caseName));
           const payload = entry?.case_type;
           if (payload?.v === ContractUnionCaseKind.UnionCaseTuple) {
             emit("(");
@@ -255,6 +259,8 @@ export function formatValue(
         emit("{ ");
         list.forEach(({ name, ty: fieldType }, index) => {
           if (index > 0) emit(", ");
+          // A cut name could look like another field: record the cut.
+          if (name.length > NAME_CHARS) limits.cut();
           emit(`${fieldName(name)}: `);
           next(record?.[name], fieldType);
         });

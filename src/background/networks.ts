@@ -112,20 +112,21 @@ export function isNetworkChange(error: unknown): boolean {
  * not match what the SDK needs, such as a newer RPC wire format, is not
  * unreachable.
  */
-function connectFailure(
-  { name, rpcUrl }: { name: string; rpcUrl: string },
-  error: unknown,
-): string {
+function connectFailure(subject: string, error: unknown): string {
   return isThruputError(error, "rpcIncompatible")
-    ? `${name} at ${rpcUrl} runs an RPC that this wallet version does not support`
-    : `Cannot reach ${name} at ${rpcUrl}`;
+    ? `This wallet version does not support ${subject}`
+    : `Cannot reach ${subject}`;
 }
+
+/** A network in messages, such as "Futurenet at https://…". */
+const where = (network: { name: string; rpcUrl: string }) =>
+  `${network.name} at ${network.rpcUrl}`;
 
 /**
  * Connect to an RPC endpoint. With `pin`, the SDK checks that the endpoint has
  * that network hash; see {@link isNetworkChange}. The connection requires no
- * optional method: a network whose faucet goes away still works, and
- * `faucet` says whether it has one.
+ * optional method, so a network whose faucet goes away still works. `faucet`
+ * says whether the endpoint advertises one, when the user adds it.
  */
 export async function connectRpc(
   rpcUrl: string,
@@ -265,7 +266,10 @@ export function createNetworks({
     try {
       identity = await connect(network.rpcUrl, null);
     } catch (error) {
-      return { status: "unreachable", message: connectFailure(network, error) };
+      return {
+        status: "unreachable",
+        message: connectFailure(where(network), error),
+      };
     }
     let pin = network.networkHash;
     if (pin === null && network.kind === "futurenet") {
@@ -295,7 +299,7 @@ export function createNetworks({
     } catch (error) {
       throw new WalletError(
         "unavailable",
-        connectFailure({ name: "The Thruput RPC", rpcUrl }, error),
+        connectFailure("the RPC at this URL", error),
       );
     }
     const capabilities: ClusterCapability[] = identity.faucet
@@ -377,7 +381,10 @@ export function createNetworks({
             "networkChanged",
             `${network.name} has a new network identity. Confirm it in the wallet.`,
           );
-        throw new WalletError("unavailable", connectFailure(network, error));
+        throw new WalletError(
+          "unavailable",
+          connectFailure(where(network), error),
+        );
       }
     },
 
