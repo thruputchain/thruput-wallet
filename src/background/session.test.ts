@@ -252,6 +252,21 @@ describe("epochs", () => {
     ).toBeNull();
   });
 
+  it("tells pages when a retry from the alarm completes a failed lock", async () => {
+    const { session } = await startSession();
+    await session.unlock(KEY);
+    vi.spyOn(browser.storage.session, "set").mockRejectedValueOnce(
+      new Error("failed"),
+    );
+    await expect(session.lock()).rejects.toThrow("failed");
+    const listener = vi.fn();
+    session.onLockChange(listener);
+
+    await session.handleAlarm(LOCK_ALARM);
+    expect(session.lockIncomplete()).toBe(false);
+    expect(listener).toHaveBeenCalledOnce();
+  });
+
   it("does not restore a session after a failed lock once its deadline passes", async () => {
     const first = await startSession();
     await first.session.unlock(KEY);

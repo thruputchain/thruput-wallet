@@ -147,7 +147,11 @@ export function createSession({
       if (started === lockEpoch) clearFailed = true;
       throw error;
     }
-    if (started === lockEpoch) clearFailed = false;
+    if (started === lockEpoch && clearFailed) {
+      clearFailed = false;
+      // A retry fixed an earlier failure. Open pages can drop their warning.
+      lockChanged();
+    }
     if (clearPendingEpoch === started) clearPendingEpoch = null;
     if (started === lockEpoch) await browser.alarms.clear(LOCK_ALARM);
   }
