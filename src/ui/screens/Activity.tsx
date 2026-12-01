@@ -3,7 +3,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useId, type ReactNode } from "react";
+import { useId } from "react";
 import type {
   HistoryCursors,
   HistoryItem,
@@ -13,6 +13,7 @@ import type {
 import { callWallet } from "@/shared/wallet";
 import { CopyButton } from "../components/Address";
 import { Button } from "../components/Button";
+import { ExternalLink } from "../components/ExternalLink";
 import { Notice } from "../components/Notice";
 import { TransactionPreview } from "../components/TransactionPreview";
 import { explorerLink, formatCount, shorten } from "../format";
@@ -20,9 +21,14 @@ import { mergeHistory } from "../history";
 import {
   errorMessage,
   useLoadedState,
+  useSelectedAccount,
   useShowAddress,
   useWalletAction,
 } from "../wallet";
+
+/** The look of an explorer link. */
+const LINK =
+  "text-xs/4 font-medium text-foreground underline underline-offset-2";
 
 const STATES: Record<TransactionState, { label: string; tone: string }> = {
   pending: { label: "Pending", tone: "text-muted-foreground" },
@@ -39,9 +45,7 @@ const STATES: Record<TransactionState, { label: string; tone: string }> = {
 export function Activity() {
   const titleId = useId();
   const state = useLoadedState();
-  const account = state.accounts.find(
-    (entry) => entry.id === state.selectedAccountId,
-  );
+  const account = useSelectedAccount();
   const transactions = useQuery({
     queryKey: ["wallet", "transactions", state.network.id],
     queryFn: () => callWallet("listTransactions"),
@@ -238,9 +242,12 @@ function History({
         <h2 className="text-sm/5 font-medium text-foreground">History</h2>
         <div className="flex items-center gap-3">
           {explorer && (
-            <ExplorerLink href={explorerLink(explorer, `/address/${address}`)}>
+            <ExternalLink
+              className={LINK}
+              href={explorerLink(explorer, `/address/${address}`)}
+            >
               Account in explorer
-            </ExplorerLink>
+            </ExternalLink>
           )}
           <Button
             size="sm"
@@ -342,11 +349,12 @@ function HistoryRow({ item }: { item: HistoryItem }) {
         <p className="text-xs/4 text-muted-foreground">
           From{" "}
           {explorer ? (
-            <ExplorerLink
+            <ExternalLink
+              className={LINK}
               href={explorerLink(explorer, `/address/${item.from}`)}
             >
               <span className="font-mono">{shorten(show(item.from))}</span>
-            </ExplorerLink>
+            </ExternalLink>
           ) : (
             <span className="font-mono text-foreground">
               {shorten(show(item.from))}
@@ -362,12 +370,13 @@ function HistoryRow({ item }: { item: HistoryItem }) {
       </div>
       {explorer && (
         <div>
-          <ExplorerLink
+          <ExternalLink
+            className={LINK}
             href={explorerLink(explorer, `/tx/${item.hash}`)}
             label={`View ${title} in explorer`}
           >
             View in explorer
-          </ExplorerLink>
+          </ExternalLink>
         </div>
       )}
       {item.kind === "sent" && item.preview && (
@@ -381,31 +390,5 @@ function HistoryRow({ item }: { item: HistoryItem }) {
         </details>
       )}
     </li>
-  );
-}
-
-/** A link to the network's explorer, in a new tab. */
-function ExplorerLink({
-  href,
-  label,
-  children,
-}: {
-  href: string;
-  /** What the link opens, when its text alone does not say. */
-  label?: string;
-  children: ReactNode;
-}) {
-  return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="text-xs/4 font-medium text-foreground underline underline-offset-2"
-    >
-      {label ? <span aria-hidden="true">{children}</span> : children}
-      <span className="sr-only">
-        {label ? `${label} ` : ""}(opens in a new tab)
-      </span>
-    </a>
   );
 }

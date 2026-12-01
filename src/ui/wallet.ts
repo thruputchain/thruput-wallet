@@ -52,6 +52,12 @@ export function useLoadedState(): WalletState {
   return data;
 }
 
+/** The selected account, or undefined when the wallet has none. */
+export function useSelectedAccount() {
+  const { accounts, selectedAccountId } = useLoadedState();
+  return accounts.find((entry) => entry.id === selectedAccountId);
+}
+
 /** Show a base58 address in the user's address form (Stellar mode). */
 export function useShowAddress(): (base58: string) => string {
   const { stellarMode } = useLoadedState();

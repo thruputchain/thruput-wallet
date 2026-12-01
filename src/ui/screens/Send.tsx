@@ -11,6 +11,7 @@ import { usePortfolio } from "../portfolio";
 import {
   errorMessage,
   useLoadedState,
+  useSelectedAccount,
   useShowAddress,
   useWalletAction,
 } from "../wallet";
@@ -64,6 +65,7 @@ function SendForm({
   onPrepared: (prepared: PreparedSend) => void;
 }) {
   const state = useLoadedState();
+  const selected = useSelectedAccount();
   const prepare = useWalletAction("prepareSend");
   const portfolio = usePortfolio();
   const tokens = portfolio.data?.tokens ?? [];
@@ -93,7 +95,7 @@ function SendForm({
   return (
     <Page
       title="Send"
-      description={`From ${state.accounts.find((entry) => entry.id === state.selectedAccountId)?.name ?? "this account"} on ${state.network.name}.`}
+      description={`From ${selected?.name ?? "this account"} on ${state.network.name}.`}
       onBack={onBack}
     >
       <form className="grid gap-4" onSubmit={submit}>

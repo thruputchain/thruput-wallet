@@ -3,6 +3,7 @@ import { browser } from "wxt/browser";
 import { LinkRow, Page, RowList } from "../../components/Page";
 import { Switch } from "../../components/Field";
 import { Notice } from "../../components/Notice";
+import { ExternalLink } from "../../components/ExternalLink";
 import { errorMessage, useLoadedState, useWalletAction } from "../../wallet";
 import { ResetWallet } from "../ResetWallet";
 import { AccountDetail, Accounts, AddAccount, ImportAccount } from "./Accounts";
@@ -121,14 +122,12 @@ function About({ onBack }: { onBack: () => void }) {
       <ul role="list" className="grid gap-2 text-sm/5">
         {LINKS.map(({ label, href }) => (
           <li key={href}>
-            <a
+            <ExternalLink
               href={href}
-              target="_blank"
-              rel="noreferrer"
               className="font-medium text-foreground underline decoration-line underline-offset-4 hover:decoration-current"
             >
               {label}
-            </a>
+            </ExternalLink>
           </li>
         ))}
       </ul>

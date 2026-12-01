@@ -73,7 +73,7 @@ function Approval({ id }: { id: string }) {
     return (
       <>
         <SiteHeader origin={approval.data.origin} />
-        <Unlock />
+        <Unlock allowReset={false} />
       </>
     );
   return approval.data.kind === "sign" ? (
