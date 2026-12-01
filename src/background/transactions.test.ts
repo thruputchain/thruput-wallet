@@ -187,7 +187,7 @@ const only = (
 ) => transactions.list("local")[0];
 
 describe("transactions", () => {
-  it("saves a pending record before the broadcast", async () => {
+  it("adds a pending record without sending it", async () => {
     const { transactions, onChange } = await start();
     const { hash } = await transactions.add(entry(await signed()));
     expect(transactions.list("local")).toEqual([
@@ -198,6 +198,7 @@ describe("transactions", () => {
         resendable: false,
       }),
     ]);
+    expect(node.sent).toEqual([]);
     expect(onChange).toHaveBeenCalled();
   });
 

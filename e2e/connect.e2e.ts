@@ -40,7 +40,7 @@ describe(`connect (${BROWSER})`, () => {
 
     await dapp.click("Disconnect");
     await waitForText(dapp, "status", "disconnected");
-    const sites = await callWallet<unknown[]>(setup.wallet, "listConnections");
+    const sites = await callWallet(setup.wallet, "listConnections");
     expect(sites).toEqual([]);
   });
 });

@@ -3,7 +3,14 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize, sep } from "node:path";
 import { createLocalScenario, type LocalScenario } from "@thruputchain/testkit";
-import type { WalletAccount, WalletState } from "@/shared/messages";
+import {
+  createUiRequest,
+  type Operation,
+  type OperationInput,
+  type OperationOutputs,
+  type UiResponse,
+  type WalletAccount,
+} from "@/shared/messages";
 import { launch, type Page, type WalletBrowser } from "./browsers";
 
 /**
@@ -97,28 +104,22 @@ export async function waitFor<T>(
 }
 
 /**
- * Call a wallet operation from an extension page, as the UI does. Throws the
- * wallet error message on failure.
+ * Call a wallet operation from an extension page, as the UI does. The
+ * operation's name types its input and output, from the message API. Throws
+ * the wallet error message on failure.
  */
-export async function callWallet<T>(
+export async function callWallet<O extends Operation>(
   page: Page,
-  op: string,
-  input?: unknown,
-): Promise<T> {
-  const result = await page.evaluate<{
-    ok: boolean;
-    value: T;
-    error?: { code: string; message: string };
-  }>(
+  op: O,
+  input?: OperationInput<O>,
+): Promise<OperationOutputs[O]> {
+  const request = createUiRequest(op, input as OperationInput<O>);
+  const result = await page.evaluate<UiResponse<OperationOutputs[O]>>(
     `const api = globalThis.browser ?? globalThis.chrome;
-     return api.runtime.sendMessage({
-       type: "thruput-wallet/request",
-       op: ${JSON.stringify(op)},
-       input: ${JSON.stringify(input)},
-     });`,
+     return api.runtime.sendMessage(${JSON.stringify(request)});`,
   );
   if (!result.ok)
-    throw new Error(`${op}: ${result.error?.code}: ${result.error?.message}`);
+    throw new Error(`${op}: ${result.error.code}: ${result.error.message}`);
   return result.value;
 }
 
@@ -168,20 +169,15 @@ export async function startWallet(browserName: string): Promise<WalletSetup> {
     for (const result of started)
       if (result.status === "rejected") throw result.reason;
     const wallet = await browser!.walletPage();
-    const { mnemonic } = await callWallet<{ mnemonic: string }>(
-      wallet,
-      "generateMnemonic",
-    );
+    const { mnemonic } = await callWallet(wallet, "generateMnemonic");
     await callWallet(wallet, "createWallet", {
       mnemonic,
       password: "correct horse",
     });
-    const preview = await callWallet<{ rpcUrl: string; networkHash: string }>(
-      wallet,
-      "previewNetwork",
-      { rpcUrl: scenario!.local.rpcUrl },
-    );
-    const state = await callWallet<WalletState>(wallet, "addNetwork", {
+    const preview = await callWallet(wallet, "previewNetwork", {
+      rpcUrl: scenario!.local.rpcUrl,
+    });
+    const state = await callWallet(wallet, "addNetwork", {
       name: "E2E node",
       rpcUrl: preview.rpcUrl,
       networkHash: preview.networkHash,

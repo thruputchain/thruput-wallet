@@ -21,6 +21,7 @@ import {
   waitForText,
   type WalletSetup,
 } from "./harness";
+import type { HistoryCursors, HistoryItem } from "@/shared/messages";
 
 const BROWSER = process.env.E2E_BROWSER ?? "chromium";
 const GAS = gasAmount(5_000_000n);
@@ -144,12 +145,9 @@ describe(`portfolio and sends (${BROWSER})`, () => {
     );
     await waitFor(
       async () =>
-        (
-          await callWallet<{ hash: string; state: string }[]>(
-            wallet,
-            "listTransactions",
-          )
-        ).some((entry) => entry.hash === hash && entry.state === "succeeded"),
+        (await callWallet(wallet, "listTransactions")).some(
+          (entry) => entry.hash === hash && entry.state === "succeeded",
+        ),
       "the transfer to commit",
     );
     await wallet.click("Done");
@@ -232,15 +230,10 @@ describe(`portfolio and sends (${BROWSER})`, () => {
   it("shows the history that the node indexed for the account", async () => {
     const { wallet, account } = setup;
     // Every page of the wallet's history.
-    type Item = { kind: string; hash: string; amount?: string };
-    const items: Item[] = [];
-    let cursors: unknown;
+    const items: HistoryItem[] = [];
+    let cursors: HistoryCursors | undefined;
     for (let i = 0; i < 20; i++) {
-      const page = await callWallet<{
-        items: Item[];
-        cursors: unknown;
-        hasMore: boolean;
-      }>(wallet, "getHistory", {
+      const page = await callWallet(wallet, "getHistory", {
         account: account.address,
         ...(cursors ? { cursors } : {}),
       });
