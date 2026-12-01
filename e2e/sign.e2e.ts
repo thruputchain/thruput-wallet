@@ -2,8 +2,11 @@ import {
   addressFromBase58,
   createThruputClient,
   hashFromBase58,
+  hashSignedTransaction,
   localnet,
+  toBase58,
 } from "@thruputchain/client";
+import { parseSignedTransactionHex } from "@thruputchain/client/provider";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Page } from "./browsers";
 import {
@@ -136,13 +139,24 @@ describe(`sign and submit (${BROWSER})`, () => {
     const hash = await executed();
     // onSigned received the hash, and saved the signed evidence.
     expect(await dapp.text("pending")).toBe(hash);
-    const saved = await dapp.evaluate<string | null>(
-      `return localStorage.getItem("thruput:pending");`,
-    );
-    expect(JSON.parse(saved ?? "null")).toMatchObject({
+    const saved = JSON.parse(
+      (await dapp.evaluate<string | null>(
+        `return localStorage.getItem("thruput:pending");`,
+      )) ?? "null",
+    ) as Record<string, string> | null;
+    expect(saved).toMatchObject({
       hash,
       account: setup.account.address,
+      networkHash: toBase58(client.network.networkHash),
     });
+    // The saved bytes are the transaction that the wallet sent.
+    expect(
+      toBase58(
+        hashSignedTransaction(
+          parseSignedTransactionHex(saved!.signedTransaction!),
+        ),
+      ),
+    ).toBe(hash);
     await waitForText(dapp, "receipt", "succeeded");
     await waitForOutcome(hash);
   });
