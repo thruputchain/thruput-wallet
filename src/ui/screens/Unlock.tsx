@@ -2,7 +2,12 @@ import { useState } from "react";
 import { Button } from "../components/Button";
 import { PasswordField } from "../components/Field";
 import { Notice } from "../components/Notice";
-import { splitPasswordError, useWalletAction } from "../wallet";
+import {
+  errorMessage,
+  splitPasswordError,
+  useLoadedState,
+  useWalletAction,
+} from "../wallet";
 import { ResetWallet } from "./ResetWallet";
 
 export function Unlock() {
@@ -15,6 +20,7 @@ export function Unlock() {
 
   return (
     <section className="grid gap-8 pt-8" aria-labelledby="unlock-title">
+      <LockIncomplete />
       <div className="grid gap-2">
         <h1
           id="unlock-title"
@@ -65,5 +71,31 @@ export function Unlock() {
         </Button>
       </div>
     </section>
+  );
+}
+
+/** Warn when the last lock could not remove the session key, and retry it. */
+function LockIncomplete() {
+  const { lockIncomplete } = useLoadedState();
+  const lock = useWalletAction("lock");
+  if (!lockIncomplete) return null;
+  return (
+    <Notice tone="warning">
+      <span className="grid justify-items-start gap-2">
+        <span>
+          The wallet could not remove its key from browser memory. If the wallet
+          restarts now, it can unlock again. Lock it again, or close the
+          browser.
+        </span>
+        {lock.error && <span>{errorMessage(lock.error)}</span>}
+        <Button
+          size="sm"
+          disabled={lock.isPending}
+          onClick={() => lock.mutate()}
+        >
+          Lock again
+        </Button>
+      </span>
+    </Notice>
   );
 }

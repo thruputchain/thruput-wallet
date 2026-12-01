@@ -47,6 +47,7 @@ const preview: TransactionPreview = {
   attachedCode: [],
   grants: [],
   omittedGrants: 0,
+  incompleteCalls: 0,
   truncated: false,
 };
 

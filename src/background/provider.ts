@@ -66,17 +66,24 @@ export const MAX_EXPIRY_BLOCKS = 1_800n;
  */
 function assertReviewable(summary: TransactionSummary) {
   const { preview, blocksLeft } = summary;
-  // The root is the user's DefaultWallet, so a request that the wallet can
-  // read is an execute or a deploy. An unread one could hide anything.
+  // The wallet signs only for an account whose root the chain runs as the
+  // native DefaultWallet, so a request that it can read is an execute or a
+  // deploy. An unread one could hide anything: a slow node, or a network
+  // with another default wallet.
   if (preview.action === "unknown")
     throw new WalletProviderError(
       -32603,
-      "The wallet could not read this transaction. Try again.",
+      "The wallet could not read this transaction. Try again. Networks whose accounts do not run the native DefaultWallet are not supported.",
     );
   if (preview.omitted > 0 || preview.omittedGrants > 0)
     throw new WalletProviderError(
       -32602,
       `The wallet shows at most ${MAX_DEFAULT_WALLET_CALLS} calls and their grants. Split the transaction.`,
+    );
+  if (preview.incompleteCalls > 0)
+    throw new WalletProviderError(
+      -32602,
+      "A call has more or longer arguments than the wallet can show in full",
     );
   if (blocksLeft === null)
     throw new WalletProviderError(
@@ -713,8 +720,13 @@ function toProviderError(error: unknown): WalletProviderError {
         return new WalletProviderError(4100, error.message);
       case "networkChanged":
         return new WalletProviderError(4901, error.message);
+      // The message can name the RPC URL, which can hold a credential. It
+      // stays in the wallet.
       case "unavailable":
-        return new WalletProviderError(4900, error.message);
+        return new WalletProviderError(
+          4900,
+          "The wallet could not reach the network",
+        );
       case "invalidInput":
         return new WalletProviderError(-32602, error.message);
       default:

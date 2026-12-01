@@ -48,6 +48,9 @@ export function createSession({
   // Activity and the lock alarm retry the write, but only while no unlock has
   // started since, so a retry can never erase a newer session.
   let clearPendingEpoch: number | null = null;
+  // Whether the last write that had to remove the vault key failed. Until a
+  // retry succeeds, a background restart can restore the old session.
+  let clearFailed = false;
   const lockListeners = new Set<() => void>();
 
   /** Tell listeners that the wallet locked or unlocked. */
@@ -86,13 +89,16 @@ export function createSession({
         await record.set(next);
       } catch (error) {
         // A failed unlock leaves storage unknown, so clear it on a later retry.
-        if (expected === lockEpoch && active === null)
+        if (expected === lockEpoch && active === null) {
           clearPendingEpoch = lockEpoch;
+          clearFailed = true;
+        }
         throw error;
       }
       // A lock during the write wins. Its own write is queued after this one.
       if (expected !== lockEpoch) return;
       active = next;
+      clearFailed = false;
       await browser.alarms.create(LOCK_ALARM, { when: next.deadline });
     });
     saves = run.catch(() => undefined);
@@ -118,18 +124,30 @@ export function createSession({
     epoch++;
     lockEpoch++;
     if (wasUnlocked) lockChanged();
-    await clearSavedSession();
+    try {
+      await clearSavedSession();
+    } catch (error) {
+      // Tell open pages again, so that they show that the lock is incomplete.
+      lockChanged();
+      throw error;
+    }
   }
 
   /**
    * Remove the vault key from `storage.session`. If the write fails, the lock
    * alarm stays, so a restart can restore the old session only until its
-   * deadline. Activity and the alarm retry the write.
+   * deadline. Activity, the alarm and another lock retry the write.
    */
   async function clearSavedSession() {
     const started = lockEpoch;
     clearPendingEpoch = started;
-    await record.set(null);
+    try {
+      await record.set(null);
+    } catch (error) {
+      if (started === lockEpoch) clearFailed = true;
+      throw error;
+    }
+    if (started === lockEpoch) clearFailed = false;
     if (clearPendingEpoch === started) clearPendingEpoch = null;
     if (started === lockEpoch) await browser.alarms.clear(LOCK_ALARM);
   }
@@ -147,6 +165,12 @@ export function createSession({
     },
 
     isUnlocked,
+
+    /**
+     * Whether the wallet is locked in memory, but a failed write left the
+     * vault key in `storage.session`. Another lock retries the write.
+     */
+    lockIncomplete: () => active === null && clearFailed,
 
     /** The vault key. Throws `locked` when the wallet is locked. */
     vaultKey(): Uint8Array {

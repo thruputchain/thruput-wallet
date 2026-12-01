@@ -28,7 +28,6 @@ import {
 import {
   DefaultWallet,
   ERC20Metadata,
-  DefaultWalletSpec,
   ERC20Spec,
 } from "@thruputchain/client/contracts";
 import { MAX_DEFAULT_WALLET_CALLS } from "@thruputchain/client/provider";
@@ -140,17 +139,13 @@ function known(
 }
 
 const NATIVE_TOKEN_CONTRACT = known("builtin", ERC20Spec);
-/**
- * The wallet's own accounts are DefaultWallets, so their root calls decode
- * without a read: a slow node cannot hide what a transaction asks for.
- */
-const OWN_WALLET_CONTRACT = known("builtin", DefaultWalletSpec, true);
 
 /** The preview of a transaction that the wallet cannot read at all. */
 const UNREADABLE: TransactionPreview = {
   action: "unknown",
   calls: [],
   omitted: 0,
+  incompleteCalls: 0,
   deployment: null,
   attachedCode: [],
   grants: [],
@@ -232,7 +227,8 @@ export function createPreviews({
           { signal },
         );
         // A contract that does not exist yet may be deployed later, so only
-        // deployed contracts are remembered.
+        // a selected contract is remembered: a deployment, or the network's
+        // default wallet for an account root.
         deployed = result.selection !== null && "contract" in result.selection;
         if (result.artifactSpec?.kind === "spec")
           return known("spec", result.artifactSpec.spec);
@@ -311,6 +307,7 @@ export function createPreviews({
     const networkHash = current.networkHash ?? "";
     const named = names();
     const label = (address: ContractAddress) => named.get(toBase58(address));
+    let incompleteCalls = 0;
 
     // Every read ends at the preview's deadline, as not decoded.
     const read = async (address: ContractAddress, context: "root" | "nested") =>
@@ -361,6 +358,9 @@ export function createPreviews({
               deadline,
             )
           : null;
+      // No await from here to the end, so that the cut count belongs to this
+      // call alone.
+      const cutsBefore = limits.cuts;
       if (parameters.length > MAX_ARGUMENTS) limits.cut();
       const args = decoded.args ?? {};
       view.arguments = parameters.slice(0, MAX_ARGUMENTS).map((parameter) => {
@@ -378,15 +378,15 @@ export function createPreviews({
                 }),
         };
       });
+      if (limits.cuts > cutsBefore) incompleteCalls++;
       return view;
     };
 
     const root = transaction.invocation;
-    const rootContract = accounts
-      .list()
-      .some((account) => account.address === toBase58(root.invoked_address))
-      ? OWN_WALLET_CONTRACT
-      : await read(root.invoked_address, "root");
+    // An account address does not prove which code runs for it: a network
+    // can configure another default wallet. Unwrap the root only when the
+    // chain reports the native DefaultWallet.
+    const rootContract = await read(root.invoked_address, "root");
     const unwrapped = rootContract.wallet ? walletRequests(root) : null;
     const calls = unwrapped?.calls ?? [{ invocation: root, tokens: [] }];
     const shown = calls.slice(0, MAX_DEFAULT_WALLET_CALLS);
@@ -440,6 +440,7 @@ export function createPreviews({
       action: unwrapped?.action ?? "unknown",
       calls: previews,
       omitted: calls.length - shown.length,
+      incompleteCalls,
       deployment: unwrapped?.deployment ?? null,
       attachedCode: attached
         .slice(0, MAX_ATTACHED)

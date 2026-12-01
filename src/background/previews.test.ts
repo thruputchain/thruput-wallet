@@ -407,8 +407,30 @@ describe("previews", () => {
     const previews = setup();
     await previews.describe(transaction([votingCall("open_poll", [1n])]));
     await previews.describe(transaction([votingCall("close_poll", [1n])]));
-    // Only Voting: the wallet's own account decodes as a DefaultWallet.
-    expect(actions.getEffectiveContractSpec).toHaveBeenCalledOnce();
+    // The account's root and Voting, once each.
+    expect(actions.getEffectiveContractSpec).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not unwrap an account whose root is not the native DefaultWallet", async () => {
+    // A network can configure another default wallet for accounts.
+    actions.getEffectiveContractSpec.mockImplementation(
+      async (_client: unknown, { address }: { address: Uint8Array }) =>
+        toBase58(address) === toBase58(ME)
+          ? {
+              selection: { source: "networkDefault", contract: {} },
+              artifactSpec: {
+                kind: "spec",
+                schemaVersion: 1,
+                spec: votingSpec,
+              },
+              nativeInterface: null,
+            }
+          : effective(deployed.get(toBase58(address)) ?? { kind: "absent" }),
+    );
+    const preview = await setup().describe(
+      transaction([votingCall("open_poll", [1n])]),
+    );
+    expect(preview).toMatchObject({ action: "unknown", grants: [] });
   });
 
   it("reads a contract that was not deployed again next time", async () => {
@@ -429,13 +451,13 @@ describe("previews", () => {
     expect(second.calls[0]!.source).toBe("spec");
   });
 
-  it("still shows a preview when the network is unreachable", async () => {
+  it("cannot read a transaction when the network is unreachable", async () => {
     const preview = await setup({
       client: () => Promise.reject(new Error("offline")),
     }).describe(transaction([votingCall("open_poll", [1n])]));
-    // The wallet's own root still decodes, so every call shows, raw.
+    // Without a read, the wallet cannot tell which code runs for the root.
     expect(preview).toMatchObject({
-      action: "execute",
+      action: "unknown",
       calls: [{ source: "none", method: null }],
     });
   });
@@ -450,16 +472,20 @@ describe("previews", () => {
     expect(preview.calls[0]!.source).toBe("none");
   });
 
-  it("cuts long values, and says so", async () => {
+  it("cuts long values, and counts only the calls that it cuts", async () => {
     const definition = {
       title: "x".repeat(5_000),
       description: "",
       questions: [{ title: "Q", options: ["A", "B"] }],
     };
     const preview = await setup().describe(
-      transaction([votingCall("create_poll", [definition])]),
+      transaction([
+        votingCall("create_poll", [definition]),
+        votingCall("open_poll", [1n]),
+      ]),
     );
     expect(preview.truncated).toBe(true);
+    expect(preview.incompleteCalls).toBe(1);
     expect(preview.calls[0]!.arguments[0]!.value.length).toBeLessThanOrEqual(
       513,
     );
@@ -539,6 +565,7 @@ describe("previews", () => {
     });
     const preview = await setup().describe(transaction([call]));
     expect(preview.calls[0]!.arguments).toHaveLength(32);
+    expect(preview.incompleteCalls).toBe(1);
     expect(preview.truncated).toBe(true);
   });
 
@@ -708,6 +735,7 @@ describe("previews", () => {
       attachedCode: [],
       grants: [],
       omittedGrants: 0,
+      incompleteCalls: 0,
       truncated: false,
     });
     expect(summaryOf(call("2.5 native tokens"))).toBe("Send 2.5 native tokens");
@@ -741,6 +769,7 @@ describe("previews", () => {
     expect(preview).toMatchObject({
       action: "execute",
       omittedGrants: 0,
+      incompleteCalls: 0,
       grants: [
         {
           consumer: shown(VOTING_ADDRESS),

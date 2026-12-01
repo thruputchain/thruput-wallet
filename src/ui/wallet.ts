@@ -23,10 +23,16 @@ export function createQueryClient() {
   return new QueryClient({
     defaultOptions: {
       // The background is local: a failed call is an answer, not a blip.
-      queries: { retry: false, refetchOnWindowFocus: true },
+      // Calls never wait for the browser to be online, so that a lock and
+      // the state refresh after one still work offline.
+      queries: {
+        retry: false,
+        refetchOnWindowFocus: true,
+        networkMode: "always",
+      },
       // Some results are secrets, such as an exported phrase. Do not keep
       // them in the cache after the screen that asked for them closes.
-      mutations: { retry: false, gcTime: 0 },
+      mutations: { retry: false, gcTime: 0, networkMode: "always" },
     },
   });
 }
