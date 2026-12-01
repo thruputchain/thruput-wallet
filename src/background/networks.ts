@@ -36,8 +36,8 @@ const LOCAL_HASH = toBase58(LOCALNET.networkHash!);
 const FAUCET_METHOD = "faucet_requestAirdrop";
 
 /**
- * Built-in networks, from the SDK's cluster presets. Their pins are learned
- * (Futurenet) or fixed (local).
+ * Built-in networks, with the SDK's RPC URLs and the capabilities of its
+ * cluster presets. Their pins are learned (Futurenet) or fixed (local).
  */
 const BUILT_IN: readonly Omit<WalletNetwork, "networkHash">[] = [
   {
