@@ -53,6 +53,8 @@ export const shown = (text: string, max: number) =>
  */
 export function createLimits() {
   let truncated = false;
+  /** How many times the preview has left something out. */
+  let cuts = 0;
 
   function render(
     write: (emit: (part: string) => void) => void,
@@ -71,6 +73,7 @@ export function createLimits() {
       if (error !== STOP) throw error;
       text += ELLIPSIS;
       truncated = true;
+      cuts++;
     }
     return text;
   }
@@ -83,10 +86,15 @@ export function createLimits() {
     /** Record that the preview leaves something out. */
     cut() {
       truncated = true;
+      cuts++;
     },
     /** Whether the preview leaves something out. */
     get truncated() {
       return truncated;
+    },
+    /** How many cuts so far. Compare two readings to see if a value was cut. */
+    get cuts() {
+      return cuts;
     },
   };
 }

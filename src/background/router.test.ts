@@ -16,6 +16,7 @@ beforeEach(() => fakeBrowser.reset());
 const state: WalletState = {
   hasVault: false,
   locked: true,
+  lockIncomplete: false,
   autoLockMinutes: 15,
   stellarMode: false,
   accounts: [],

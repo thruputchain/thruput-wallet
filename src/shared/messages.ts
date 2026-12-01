@@ -48,6 +48,11 @@ export interface WalletState {
   /** Whether a wallet exists. If not, the UI shows onboarding. */
   hasVault: boolean;
   locked: boolean;
+  /**
+   * The wallet is locked, but could not remove the session key from browser
+   * memory. A background restart could unlock it again until a lock succeeds.
+   */
+  lockIncomplete: boolean;
   autoLockMinutes: AutoLockMinutes;
   /** Whether addresses show as Stellar Z StrKeys instead of base58. */
   stellarMode: boolean;
@@ -319,6 +324,11 @@ export interface TransactionPreview {
   calls: CallPreview[];
   /** Calls over the preview's limit, which it does not show. */
   omitted: number;
+  /**
+   * Decoded calls whose arguments the preview does not show in full: over
+   * the argument limit, or with a value cut short.
+   */
+  incompleteCalls: number;
   /** For `deploy`: the code to deploy, and the native tokens it gets. */
   deployment: { codeHash: string; funding: string } | null;
   /** Hashes of contract code that the transaction attaches, base58. */

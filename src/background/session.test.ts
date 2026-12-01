@@ -220,14 +220,51 @@ describe("epochs", () => {
 
     await expect(session.lock()).rejects.toThrow("failed");
     expect(session.isUnlocked()).toBe(false);
+    expect(session.lockIncomplete()).toBe(true);
     // The alarm stays, so the old session cannot outlive its deadline.
     expect(await browser.alarms.get(LOCK_ALARM)).toBeDefined();
 
     await session.touch();
+    expect(session.lockIncomplete()).toBe(false);
     expect(
       (await browser.storage.session.get("unlock")).unlock ?? null,
     ).toBeNull();
     expect(await browser.alarms.get(LOCK_ALARM)).toBeUndefined();
+  });
+
+  it("tells pages when a lock fails to save, and a second lock clears it", async () => {
+    const { session } = await startSession();
+    await session.unlock(KEY);
+    const listener = vi.fn();
+    session.onLockChange(listener);
+    vi.spyOn(browser.storage.session, "set").mockRejectedValueOnce(
+      new Error("failed"),
+    );
+    await expect(session.lock()).rejects.toThrow("failed");
+    // Once for the lock, once for the failed write.
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(session.lockIncomplete()).toBe(true);
+
+    await session.lock();
+    expect(session.lockIncomplete()).toBe(false);
+    expect(
+      (await browser.storage.session.get("unlock")).unlock ?? null,
+    ).toBeNull();
+  });
+
+  it("tells pages when a retry from the alarm completes a failed lock", async () => {
+    const { session } = await startSession();
+    await session.unlock(KEY);
+    vi.spyOn(browser.storage.session, "set").mockRejectedValueOnce(
+      new Error("failed"),
+    );
+    await expect(session.lock()).rejects.toThrow("failed");
+    const listener = vi.fn();
+    session.onLockChange(listener);
+
+    await session.handleAlarm(LOCK_ALARM);
+    expect(session.lockIncomplete()).toBe(false);
+    expect(listener).toHaveBeenCalledOnce();
   });
 
   it("does not restore a session after a failed lock once its deadline passes", async () => {

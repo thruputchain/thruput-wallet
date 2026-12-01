@@ -14,7 +14,7 @@ import {
   type CoreThruputClient,
 } from "@thruputchain/client";
 import fc from "fast-check";
-import { ERC20 } from "@thruputchain/client/contracts";
+import { DefaultWalletSpec, ERC20 } from "@thruputchain/client/contracts";
 import {
   parseWalletCapabilities,
   parseWalletSession,
@@ -39,6 +39,7 @@ import {
   type PortReply,
   type PortRequest,
 } from "@/shared/bridge";
+import { WalletError } from "@/shared/errors";
 import { createAccounts } from "./accounts";
 import { createApprovals } from "./approvals";
 import { createConnections } from "./connections";
@@ -57,12 +58,40 @@ import { createSignedApprovals } from "./signatures";
 import { createStore } from "./store";
 import { createTransactions } from "./transactions";
 
+/**
+ * The chain's effective contracts: each root runs the native DefaultWallet,
+ * as on a standard node, and other contracts have no spec. Tests replace it.
+ */
+const actions = vi.hoisted(() => ({ getEffectiveContractSpec: vi.fn() }));
+vi.mock("@thruputchain/client/actions", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  ...actions,
+}));
+const NATIVE_WALLET = {
+  selection: { source: "networkDefault", contract: {} },
+  artifactSpec: { kind: "native" },
+  nativeInterface: { name: "DefaultWallet", spec: DefaultWalletSpec },
+};
+const NOT_DEPLOYED = {
+  selection: null,
+  artifactSpec: null,
+  nativeInterface: null,
+};
+
 const PHRASE =
   "bench hurt jump file august wise shallow faculty impulse spring exact slush thunder author capable act festival slice deposit sauce coconut afford frown better";
 const HASH = "DFizVugYrvktaiKivvCx2P1ApArLuyYmH6vN3HN7FcNT";
 const ORIGIN = "https://app.example";
 
-beforeEach(() => fakeBrowser.reset());
+beforeEach(() => {
+  fakeBrowser.reset();
+  actions.getEffectiveContractSpec
+    .mockReset()
+    .mockImplementation(
+      async (_client: unknown, { context }: { context: "root" | "nested" }) =>
+        context === "root" ? NATIVE_WALLET : NOT_DEPLOYED,
+    );
+});
 
 /** A fake RPC client: it reports a balance and accepts every transaction. */
 function fakeClient() {
@@ -278,6 +307,17 @@ describe("submissionError", () => {
     ],
   ])("explains %s", (error, message) => {
     expect(submissionError(error)).toMatchObject({ code: -32603, message });
+  });
+
+  it("keeps the RPC URL from the site when the network is unreachable", () => {
+    const error = new WalletError(
+      "unavailable",
+      "Cannot reach Mine at https://rpc.example/v1/secret-key",
+    );
+    expect(submissionError(error)).toMatchObject({
+      code: 4900,
+      message: "The wallet could not reach the network",
+    });
   });
 });
 
@@ -686,12 +726,29 @@ describe("signing", () => {
     expect(setup.opened).toEqual([]);
   });
 
-  it("refuses a transaction, calls or grants that the preview cannot show", async () => {
+  it("refuses an account whose root does not run the native DefaultWallet", async () => {
+    const setup = await connected();
+    // A network that configures another default wallet for accounts.
+    actions.getEffectiveContractSpec.mockResolvedValue(NOT_DEPLOYED);
+    const { error } = await setup.page.request({
+      method: "signTransaction",
+      params: {
+        account: setup.list[0]!.address,
+        networkHash: HASH,
+        transaction: unsignedTransaction(0),
+      },
+    });
+    expect(error!.message).toContain("could not read this transaction");
+    expect(setup.opened).toEqual([]);
+  });
+
+  it("refuses a transaction, calls, grants or arguments that the preview cannot show", async () => {
     const setup = await connected();
     const summarize = setup.previews.summarize.bind(setup.previews);
     for (const hidden of [
       { omitted: 1 },
       { omittedGrants: 1 },
+      { incompleteCalls: 1 },
       { action: "unknown" as const, calls: [] },
     ]) {
       vi.spyOn(setup.previews, "summarize").mockImplementationOnce(

@@ -44,6 +44,7 @@ export function createHandlers({
   const state = (): WalletState => ({
     hasVault: accounts.hasVault(),
     locked: !session.isUnlocked(),
+    lockIncomplete: session.lockIncomplete(),
     autoLockMinutes: settings.get().autoLockMinutes,
     stellarMode: settings.get().stellarMode,
     accounts: accounts.list(),

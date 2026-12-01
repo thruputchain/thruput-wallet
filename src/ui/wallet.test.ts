@@ -1,6 +1,26 @@
+import { onlineManager } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { WalletError } from "@/shared/errors";
-import { errorMessage, splitPasswordError } from "./wallet";
+import { createQueryClient, errorMessage, splitPasswordError } from "./wallet";
+
+describe("query client", () => {
+  it("calls the wallet while the browser is offline, so that a lock works", async () => {
+    // Wallet calls are local extension messages, not network requests.
+    onlineManager.setOnline(false);
+    try {
+      const client = createQueryClient();
+      await expect(
+        client.fetchQuery({ queryKey: ["state"], queryFn: async () => 1 }),
+      ).resolves.toBe(1);
+      const lock = client
+        .getMutationCache()
+        .build(client, { mutationFn: async () => "locked" });
+      await expect(lock.execute(undefined)).resolves.toBe("locked");
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+});
 
 describe("error display", () => {
   it("shows wallet error messages, and hides other errors", () => {
