@@ -2,6 +2,8 @@ import {
   addressToStrkey,
   blockHeight,
   createPubkeyAccount,
+  createThruputClient,
+  defineCluster,
   defaultWalletAdapter,
   deserializeSignedTransaction,
   Ed25519Signer,
@@ -9,7 +11,6 @@ import {
   hashFromBase58,
   hashSignedTransaction,
   networkHash,
-  ThruputError,
   toBase58,
   toHex0x,
   type ContractAddress,
@@ -32,8 +33,10 @@ import {
   MAX_FINISHED,
   MAX_PENDING,
   MAX_PENDING_CHARS,
+  sendOutcome,
   TRANSACTIONS_ALARM,
 } from "./transactions";
+import { nodeRejected } from "./fixtures/sdk-errors";
 
 const HASH = "DFizVugYrvktaiKivvCx2P1ApArLuyYmH6vN3HN7FcNT";
 const signer = Ed25519Signer.fromSeed(new Uint8Array(32).fill(3));
@@ -365,9 +368,7 @@ describe("transactions", () => {
     node.statuses.set(hash, "dropped");
     await transactions.track();
     node.client.sendTransaction = async () => {
-      throw new ThruputError("nativeRpcError", "transaction rejected", {
-        context: { kind: "transactionRejected" } as never,
-      });
+      throw nodeRejected();
     };
     await expect(transactions.resend(hash)).rejects.toMatchObject({
       code: "unavailable",
@@ -398,6 +399,51 @@ describe("transactions", () => {
     await transactions.track();
     selected = { id: "other", networkHash: HASH };
     await expect(transactions.resend(hash)).rejects.toThrow("network");
+  });
+
+  it("removes the record when the SDK refuses the send before dispatch", async () => {
+    const { transactions } = await start();
+    // A real client for an endpoint that does not list sendTransaction: its
+    // own check refuses the send, so the bytes never leave the wallet.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: { body: string }) => {
+        const { id, method } = JSON.parse(init.body) as {
+          id: number;
+          method: string;
+        };
+        const result =
+          method === "getVersionInfo"
+            ? {
+                wireFormat: "14.7.0",
+                supportedMethods: ["getNetworkInfo", "getVersionInfo"],
+                implementation: "0.48.0",
+                commitHash: "78e09ba6d3cc29cf0b6ab711f190469dfcc8c207",
+                releaseVersion: "0.1.38",
+                bundleManifestDigest:
+                  "sha256:3e2c5608d6a84b0da2079ea32da1a4ec2962d9835d9ae808340e9e74af10df66",
+              }
+            : { networkHash: HASH };
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id, result }), {
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+    try {
+      const client = await createThruputClient({
+        cluster: defineCluster({
+          rpcUrl: "https://rpc.example/",
+          capabilities: [],
+        }),
+      });
+      const failure = await transactions
+        .broadcast(client, entry(await signed()))
+        .catch((error: unknown) => error);
+      expect(sendOutcome(failure)).toBe("notSubmitted");
+      expect(transactions.list("local")).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("forgets bytes that never left the wallet", async () => {

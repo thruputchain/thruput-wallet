@@ -4,7 +4,6 @@ import {
   deserializeSignedTransaction,
   hashFromBase58,
   hashSignedTransaction,
-  ThruputError,
   toBase58,
   type CoreThruputClient,
 } from "@thruputchain/client";
@@ -19,6 +18,7 @@ import { createSettings } from "./settings";
 import { createStore } from "./store";
 import { createTokens } from "./tokens";
 import { createTransactions } from "./transactions";
+import { nodeRejected } from "./fixtures/sdk-errors";
 
 const actions = vi.hoisted(() => ({ readViews: vi.fn() }));
 vi.mock("@thruputchain/client/actions", async (importOriginal) => ({
@@ -283,11 +283,7 @@ describe("sends", () => {
   it("explains a refused send, and ends its record", async () => {
     const { sends, transactions } = await start();
     const prepared = await sends.prepare(native("1"));
-    node.client.sendTransaction.mockRejectedValueOnce(
-      new ThruputError("nativeRpcError", "transaction rejected", {
-        context: { kind: "transactionRejected" } as never,
-      }),
-    );
+    node.client.sendTransaction.mockRejectedValueOnce(nodeRejected());
     await expect(sends.confirm(prepared.id)).rejects.toThrow("refused");
     // No receipt shows a failed execution, so the outcome is unknown.
     expect(transactions.list("futurenet")[0]).toMatchObject({

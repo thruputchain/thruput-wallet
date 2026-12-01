@@ -10,8 +10,10 @@ import {
   hashSignedTransaction,
   ThruputError,
   networkHash,
+  sha256Hash,
   toHex0x,
   type CoreThruputClient,
+  type TransactionFacts,
 } from "@thruputchain/client";
 import fc from "fast-check";
 import { DefaultWalletSpec, ERC20 } from "@thruputchain/client/contracts";
@@ -57,6 +59,7 @@ import { createSettings } from "./settings";
 import { createSignedApprovals } from "./signatures";
 import { createStore } from "./store";
 import { createTransactions } from "./transactions";
+import { nodeRejected } from "./fixtures/sdk-errors";
 
 /**
  * The chain's effective contracts: each root runs the native DefaultWallet,
@@ -275,12 +278,15 @@ describe("trustedOrigin", () => {
 });
 
 describe("submissionError", () => {
-  const facts = (outcome: "notSubmitted" | "unknown", reason: string) => ({
+  const facts = (
+    outcome: TransactionFacts["outcome"],
+    reason: TransactionFacts["reason"],
+  ) => ({
     transaction: {
-      hash: new Uint8Array(32),
+      hash: sha256Hash(new Uint8Array(32)),
       outcome,
       reason,
-    } as never,
+    } satisfies TransactionFacts,
   });
 
   it.each([
@@ -293,10 +299,7 @@ describe("submissionError", () => {
       "The wallet did not send the transaction",
     ],
     [
-      new ThruputError("nativeRpcError", "rejected", {
-        context: { kind: "transactionRejected" } as never,
-        ...facts("unknown", "nodeRejected"),
-      }),
+      nodeRejected("rejected", facts("unknown", "nodeRejected").transaction),
       "The network refused the transaction: rejected",
     ],
     [
@@ -1316,11 +1319,7 @@ describe("signing", () => {
   it("reports a refused transaction, and uses its approval anyway", async () => {
     const setup = await connected();
     const result = await signed(setup);
-    setup.rpc.sendTransaction.mockRejectedValueOnce(
-      new ThruputError("nativeRpcError", "transaction rejected", {
-        context: { kind: "transactionRejected" } as never,
-      }),
-    );
+    setup.rpc.sendTransaction.mockRejectedValueOnce(nodeRejected());
     const failed = await submit(setup, result.signedTransaction);
     expect(failed.error).toMatchObject({
       code: -32603,
