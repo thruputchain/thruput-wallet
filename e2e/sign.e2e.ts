@@ -2,8 +2,11 @@ import {
   addressFromBase58,
   createThruputClient,
   hashFromBase58,
+  hashSignedTransaction,
   localnet,
+  toBase58,
 } from "@thruputchain/client";
+import { parseSignedTransactionHex } from "@thruputchain/client/provider";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Page } from "./browsers";
 import {
@@ -49,6 +52,32 @@ describe(`sign and submit (${BROWSER})`, () => {
     await waitForText(dapp, "status", "connected");
   }
 
+  /** The wallet tracks a transaction that it sent to its outcome. */
+  function waitForOutcome(hash: string) {
+    return waitFor(
+      async () =>
+        (
+          await callWallet<{ hash: string; state: string }[]>(
+            setup.wallet,
+            "listTransactions",
+          )
+        ).some((entry) => entry.hash === hash && entry.state === "succeeded"),
+      "the wallet to record the outcome",
+    );
+  }
+
+  /** What the dapp reports after an execution: its hash, and more. */
+  function executed(timeoutMs?: number) {
+    return waitFor(
+      async () => {
+        const text = await dapp.text("result");
+        return text.startsWith("executed ") && text.slice("executed ".length);
+      },
+      "the execution",
+      { context: () => dapp.bodyText(), timeoutMs },
+    );
+  }
+
   /** Ask the dapp to sign, and wait for the approval window. */
   async function requestSignature(button = "Sign transfer") {
     await dapp.click(button);
@@ -86,17 +115,7 @@ describe(`sign and submit (${BROWSER})`, () => {
       hashFromBase58(hash),
     );
     expect(receipt).toBeDefined();
-    // The wallet tracks the transaction to its outcome.
-    await waitFor(
-      async () =>
-        (
-          await callWallet<{ hash: string; state: string }[]>(
-            setup.wallet,
-            "listTransactions",
-          )
-        ).some((entry) => entry.hash === hash && entry.state === "succeeded"),
-      "the wallet to record the outcome",
-    );
+    await waitForOutcome(hash);
 
     await dapp.click("Submit");
     await waitForText(dapp, "result", "error 4100");
@@ -108,6 +127,82 @@ describe(`sign and submit (${BROWSER})`, () => {
     const hash = await dapp.text("hash");
     await dapp.click("Submit");
     await waitForText(dapp, "result", `submitted ${hash}`);
+  });
+
+  it("advertises its batch limit", async () => {
+    await dapp.click("Check capabilities");
+    await waitForText(dapp, "result", "maxCalls 16");
+  });
+
+  it("executes with useExecute, and the dapp observes the receipt", async () => {
+    await decide(await requestSignature("Execute transfer"), "Sign");
+    const hash = await executed();
+    // onSigned received the hash, and saved the signed evidence.
+    expect(await dapp.text("pending")).toBe(hash);
+    const saved = JSON.parse(
+      (await dapp.evaluate<string | null>(
+        `return localStorage.getItem("thruput:pending");`,
+      )) ?? "null",
+    ) as Record<string, string> | null;
+    expect(saved).toMatchObject({
+      hash,
+      account: setup.account.address,
+      networkHash: toBase58(client.network.networkHash),
+    });
+    // The saved bytes are the transaction that the wallet sent.
+    expect(
+      toBase58(
+        hashSignedTransaction(
+          parseSignedTransactionHex(saved!.signedTransaction!),
+        ),
+      ),
+    ).toBe(hash);
+    await waitForText(dapp, "receipt", "succeeded");
+    await waitForOutcome(hash);
+  });
+
+  it("executes its largest batch as typed calls", async () => {
+    const approval = await requestSignature("Execute calls");
+    // The review shows every call.
+    const text = await approval.bodyText();
+    expect(text.split("ERC20.transfer").length - 1).toBe(16);
+    await decide(approval, "Sign");
+    const result = await executed(60_000);
+    const [hash, results] = result.split(" with ");
+    expect(results).toBe("16 results");
+    // The receipt that shows is the batch's own.
+    expect(await dapp.text("pending")).toBe(hash);
+    await waitForText(dapp, "receipt", "succeeded", 60_000);
+  });
+
+  it("refuses a batch with more calls than it can show, without a prompt", async () => {
+    await dapp.click("Sign oversized batch");
+    // A prompt would hold the request, and the result would stay "waiting".
+    await waitForText(dapp, "result", "error walletInvalidParams");
+  });
+
+  it("deploys a contract", async () => {
+    const approval = await requestSignature("Deploy");
+    expect(await approval.bodyText()).toContain("Deploy a contract");
+    await decide(approval, "Sign");
+    const address = await waitFor(
+      async () => {
+        const text = await dapp.text("result");
+        return text.startsWith("deployed ") && text.slice("deployed ".length);
+      },
+      "the deployment",
+      { timeoutMs: 60_000, context: () => dapp.bodyText() },
+    );
+    // A read right after the receipt can see the state before it.
+    await waitFor(
+      async () =>
+        (
+          await client.getContractDeployment({
+            address: addressFromBase58(address),
+          })
+        ).deployment !== null,
+      "the node to show the deployment",
+    );
   });
 
   it("warns about a wallet call that grants authority", async () => {
@@ -131,12 +226,12 @@ describe(`sign and submit (${BROWSER})`, () => {
 
   it("rejects when the user rejects", async () => {
     await decide(await requestSignature(), "Reject");
-    await waitForText(dapp, "result", "error 4001");
+    await waitForText(dapp, "result", "error userRejected");
   });
 
   it("rejects when the user closes the approval window", async () => {
     const approval = await requestSignature();
     await approval.close();
-    await waitForText(dapp, "result", "error 4001");
+    await waitForText(dapp, "result", "error userRejected");
   });
 });
