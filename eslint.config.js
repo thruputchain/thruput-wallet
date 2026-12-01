@@ -35,4 +35,24 @@ export default defineConfig(
       "@typescript-eslint/no-misused-promises": "error",
     },
   },
+  {
+    // Keys, RPC and storage stay in the background. Other contexts reach it
+    // only through the typed message API, never by importing its modules.
+    files: ["src/ui/**", "src/shared/**", "src/entrypoints/**"],
+    ignores: ["src/entrypoints/background.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              regex: "(^@/|/)background(/|$)",
+              message:
+                "Call the background through callWallet (src/shared/wallet.ts).",
+            },
+          ],
+        },
+      ],
+    },
+  },
 );
