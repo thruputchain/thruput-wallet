@@ -22,6 +22,7 @@ import { usePortfolio } from "../portfolio";
 import {
   errorMessage,
   useLoadedState,
+  useSelectedAccount,
   useShowAddress,
   useWalletAction,
 } from "../wallet";
@@ -56,11 +57,8 @@ function Holdings({
   useEffect(() => {
     if (focusTitle) title.current?.focus();
   }, [focusTitle]);
-  const state = useLoadedState();
   const portfolio = usePortfolio();
-  const account = state.accounts.find(
-    (entry) => entry.id === state.selectedAccountId,
-  );
+  const account = useSelectedAccount();
   if (!account) return null;
   return (
     <section className="grid gap-4" aria-labelledby={titleId}>
@@ -275,9 +273,7 @@ function Faucet({ unfinished }: { unfinished: boolean }) {
 function Receive({ onBack }: { onBack: () => void }) {
   const show = useShowAddress();
   const state = useLoadedState();
-  const account = state.accounts.find(
-    (entry) => entry.id === state.selectedAccountId,
-  );
+  const account = useSelectedAccount();
   if (!account) return null;
   return (
     <Page

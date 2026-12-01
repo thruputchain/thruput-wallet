@@ -1,9 +1,9 @@
 import { fromBase64, toBase64 } from "@/shared/bytes";
 import { WalletError } from "@/shared/errors";
+import { MIN_PASSWORD_LENGTH } from "@/shared/password";
 
 /** PBKDF2-SHA256 iterations (OWASP 2023). Tests pass fewer. */
 export const VAULT_ITERATIONS = 600_000;
-export const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_LENGTH = 1024;
 const KEY_BYTES = 32;
 const SALT_BYTES = 16;

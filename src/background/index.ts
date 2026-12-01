@@ -172,7 +172,8 @@ export function startBackground() {
 
   browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!isUiRequest(message)) return false;
-    ready
+    // Every routing failure becomes a response.
+    void ready
       .then(() => route(message, sender))
       .catch((error: unknown): UiResponse => ({
         ok: false,

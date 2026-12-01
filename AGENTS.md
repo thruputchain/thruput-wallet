@@ -21,7 +21,7 @@
 
 ## Architecture
 
-- `src/entrypoints/` holds the WXT entrypoints. `src/background/` will hold the background modules, `src/shared/` code that several contexts use, and `src/ui/` shared React components. See the design for the module list.
+- `src/entrypoints/` holds the WXT entrypoints, `src/background/` the background modules (one file per module), `src/shared/` code that several contexts use, and `src/ui/` the React screens and shared components.
 - WXT auto-imports are off (`imports: false`). Import `browser` from `wxt/browser` and helpers from `wxt/utils/*`.
 - Both browsers build MV3. Chrome runs the background as a service worker; Firefox runs it as an event page. Do not depend on either one.
 - Keys, RPC and storage live only in the background. UI pages talk to it through one typed message API: add an operation to `src/shared/messages.ts` (input schema and output type), add its handler in `src/background/handlers.ts`, and call it with `callWallet` from `src/shared/wallet.ts`.

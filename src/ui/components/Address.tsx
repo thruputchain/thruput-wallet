@@ -22,21 +22,27 @@ export function useCopy() {
   };
 }
 
+/**
+ * A button that copies text. The result is announced once, from a status
+ * region outside the button: a button's own content is not announced.
+ */
 export function CopyButton({ text, label }: { text: string; label: string }) {
   const { result, copy } = useCopy();
   const status =
     result === "copied" ? "Copied" : result === "failed" ? "Copy failed" : "";
   return (
-    <IconButton label={status || label} onClick={() => void copy(text)}>
+    <>
+      <IconButton label={label} onClick={() => void copy(text)}>
+        {result === "copied" ? (
+          <CheckIcon className="size-4 fill-success" />
+        ) : (
+          <Square2StackIcon className="size-4 fill-current" />
+        )}
+      </IconButton>
       <span className="sr-only" role="status">
         {status}
       </span>
-      {result === "copied" ? (
-        <CheckIcon className="size-4 fill-success" />
-      ) : (
-        <Square2StackIcon className="size-4 fill-current" />
-      )}
-    </IconButton>
+    </>
   );
 }
 

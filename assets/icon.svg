@@ -1,0 +1,10 @@
+<!--
+  Placeholder extension icon, in the theme's colors, until the brand icon
+  arrives (GH-730). Render the sizes in public/icon/ with:
+  for s in 16 32 48 128; do rsvg-convert -w $s -h $s assets/icon.svg -o public/icon/$s.png; done
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="28" fill="#0a0a0a"/>
+  <rect x="28" y="30" width="72" height="18" rx="4" fill="#fdda24"/>
+  <rect x="55" y="30" width="18" height="70" rx="4" fill="#fdda24"/>
+</svg>

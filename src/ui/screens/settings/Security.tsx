@@ -6,6 +6,11 @@ import { PasswordField, Select } from "../../components/Field";
 import { Notice } from "../../components/Notice";
 import { LinkRow, Page, RowList } from "../../components/Page";
 import {
+  NewPasswordFields,
+  newPasswordValid,
+} from "../../components/NewPasswordFields";
+import { RecoveryPhrase } from "../../components/RecoveryPhrase";
+import {
   errorMessage,
   splitPasswordError,
   useLoadedState,
@@ -74,19 +79,7 @@ export function RevealPhrase({ onBack }: { onBack: () => void }) {
         a website.
       </Notice>
       {words ? (
-        <ol
-          className="grid grid-cols-2 gap-x-4 gap-y-1.5 rounded-lg bg-surface p-3 font-mono text-sm/5"
-          aria-label="Recovery phrase"
-        >
-          {words.map((word, i) => (
-            <li key={i} className="flex gap-2">
-              <span className="w-5 text-right text-muted-foreground tabular-nums">
-                {i + 1}
-              </span>
-              <span className="text-foreground">{word}</span>
-            </li>
-          ))}
-        </ol>
+        <RecoveryPhrase words={words} />
       ) : (
         <form
           className="grid gap-4"
@@ -127,8 +120,6 @@ export function ChangePassword({ onBack }: { onBack: () => void }) {
   const [next, setNext] = useState("");
   const [repeat, setRepeat] = useState("");
   const [touched, setTouched] = useState(false);
-  const tooShort = next.length < 8;
-  const mismatch = next !== repeat;
   const error = splitPasswordError(change.error);
 
   if (change.isSuccess)
@@ -149,7 +140,7 @@ export function ChangePassword({ onBack }: { onBack: () => void }) {
         onSubmit={(event) => {
           event.preventDefault();
           setTouched(true);
-          if (tooShort || mismatch || !current) return;
+          if (!newPasswordValid(next, repeat) || !current) return;
           change.mutate({ current, next });
         }}
       >
@@ -164,24 +155,13 @@ export function ChangePassword({ onBack }: { onBack: () => void }) {
           }}
           error={error.field}
         />
-        <PasswordField
+        <NewPasswordFields
           label="New password"
-          name="next"
-          autoComplete="new-password"
-          value={next}
-          onChange={(event) => setNext(event.target.value)}
-          hint="Use at least 8 characters."
-          error={touched && tooShort ? "Use at least 8 characters." : undefined}
-        />
-        <PasswordField
-          label="Repeat the new password"
-          name="repeat"
-          autoComplete="new-password"
-          value={repeat}
-          onChange={(event) => setRepeat(event.target.value)}
-          error={
-            touched && mismatch ? "The passwords do not match." : undefined
-          }
+          password={next}
+          repeat={repeat}
+          onPassword={setNext}
+          onRepeat={setRepeat}
+          touched={touched}
         />
         {error.notice && <Notice tone="error">{error.notice}</Notice>}
         <Button type="submit" variant="primary" disabled={change.isPending}>

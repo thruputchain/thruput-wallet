@@ -10,7 +10,11 @@ import {
 } from "../wallet";
 import { ResetWallet } from "./ResetWallet";
 
-export function Unlock() {
+/**
+ * Unlock the wallet. `allowReset` offers a reset for a forgotten password; the
+ * approval window turns it off, because a site opened that window.
+ */
+export function Unlock({ allowReset = true }: { allowReset?: boolean }) {
   const unlock = useWalletAction("unlock");
   const [password, setPassword] = useState("");
   const [forgot, setForgot] = useState(false);
@@ -60,16 +64,18 @@ export function Unlock() {
           {unlock.isPending ? "Unlocking…" : "Unlock"}
         </Button>
       </form>
-      <div>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="-ml-2.5"
-          onClick={() => setForgot(true)}
-        >
-          Forgot your password?
-        </Button>
-      </div>
+      {allowReset && (
+        <div>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="-ml-2.5"
+            onClick={() => setForgot(true)}
+          >
+            Forgot your password?
+          </Button>
+        </div>
+      )}
     </section>
   );
 }

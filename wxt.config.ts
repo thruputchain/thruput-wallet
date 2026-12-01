@@ -1,14 +1,20 @@
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "wxt";
 
-// Extension pages may only run bundled scripts. RPC goes to HTTPS hosts, or to
-// a local node over plain HTTP (see the design: "No host permissions").
-const contentSecurityPolicy = [
+// Extension pages load only bundled files: scripts, styles, fonts and images
+// all come from the extension. RPC goes to HTTPS hosts, or to a local node
+// over plain HTTP (see the design: "No host permissions").
+const policy = [
   "script-src 'self'",
   "object-src 'none'",
   "base-uri 'none'",
   "connect-src 'self' https: http://localhost:* http://127.0.0.1:*",
-].join("; ");
+];
+const contentSecurityPolicy = ["default-src 'self'", ...policy].join("; ");
+// The dev server injects styles as inline `<style>` elements, so development
+// builds leave out `default-src`. WXT adds the dev server to `script-src`
+// itself.
+const devContentSecurityPolicy = policy.join("; ");
 
 export default defineConfig({
   srcDir: "src",
@@ -19,13 +25,19 @@ export default defineConfig({
   targetBrowsers: ["chrome", "firefox"],
   // Firefox defaults to MV2 in WXT. Build MV3 for both browsers.
   manifestVersion: 3,
-  manifest: ({ browser }) => ({
+  manifest: ({ browser, command }) => ({
     name: "Thruput Wallet",
     description:
       "The Thruput wallet. Hold your keys, connect to Thruput apps, and approve every transaction.",
     permissions: ["storage", "alarms"],
-    action: { default_title: "Thruput Wallet" },
-    content_security_policy: { extension_pages: contentSecurityPolicy },
+    action: {
+      default_title: "Thruput Wallet",
+      default_icon: { 16: "icon/16.png", 32: "icon/32.png" },
+    },
+    content_security_policy: {
+      extension_pages:
+        command === "serve" ? devContentSecurityPolicy : contentSecurityPolicy,
+    },
     ...(browser === "chrome" && { minimum_chrome_version: "120" }),
     ...(browser === "firefox" && {
       browser_specific_settings: {

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { callWallet } from "@/shared/wallet";
-import { useLoadedState } from "./wallet";
+import { useLoadedState, useSelectedAccount } from "./wallet";
 
 /**
  * What the selected account holds on the selected network. Data shows only
@@ -8,9 +8,7 @@ import { useLoadedState } from "./wallet";
  */
 export function usePortfolio() {
   const state = useLoadedState();
-  const account = state.accounts.find(
-    (entry) => entry.id === state.selectedAccountId,
-  );
+  const account = useSelectedAccount();
   const query = useQuery({
     queryKey: [
       "wallet",

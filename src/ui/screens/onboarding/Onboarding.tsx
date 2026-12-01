@@ -2,14 +2,14 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { browser } from "wxt/browser";
 import { callWallet } from "@/shared/wallet";
 import { Button } from "../../components/Button";
-import {
-  Checkbox,
-  PasswordField,
-  TextAreaField,
-  TextField,
-} from "../../components/Field";
+import { Checkbox, TextAreaField, TextField } from "../../components/Field";
 import { Notice } from "../../components/Notice";
 import { Page } from "../../components/Page";
+import {
+  NewPasswordFields,
+  newPasswordValid,
+} from "../../components/NewPasswordFields";
+import { RecoveryPhrase } from "../../components/RecoveryPhrase";
 import { errorMessage, useWalletAction } from "../../wallet";
 import { confirmsPhrase, pickConfirmPositions } from "./confirm";
 
@@ -128,6 +128,22 @@ function Welcome({
 }) {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  // An error from before the user chose shows only until they choose.
+  const [chose, setChose] = useState(false);
+
+  /** Start a choice, and show its error here if it fails. */
+  async function choose(start: () => Promise<void>) {
+    setBusy(true);
+    setChose(true);
+    setError(undefined);
+    try {
+      await start();
+    } catch (cause) {
+      setError(errorMessage(cause));
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="grid gap-8 pt-8" aria-labelledby="welcome-title">
       <div className="grid gap-2">
@@ -150,25 +166,18 @@ function Welcome({
         <Button
           variant="primary"
           disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            setError(undefined);
-            try {
-              await onCreate();
-            } catch (cause) {
-              setError(errorMessage(cause));
-              setBusy(false);
-            }
-          }}
+          onClick={() => void choose(onCreate)}
         >
           Create a new wallet
         </Button>
-        <Button onClick={() => void onRestore()}>
+        <Button disabled={busy} onClick={() => void choose(onRestore)}>
           Restore from a recovery phrase
         </Button>
       </div>
-      {(error ?? initialError) && (
-        <Notice tone="error">{error ?? initialError}</Notice>
+      {(error ?? (chose ? undefined : initialError)) && (
+        <Notice tone="error">
+          {error ?? (chose ? undefined : initialError)}
+        </Notice>
       )}
     </section>
   );
@@ -195,19 +204,7 @@ function ShowPhrase({
         Anyone who sees these words can take your accounts. Never type them into
         a website.
       </Notice>
-      <ol
-        className="grid grid-cols-2 gap-x-4 gap-y-1.5 rounded-lg bg-surface p-3 font-mono text-sm/5"
-        aria-label="Recovery phrase"
-      >
-        {words.map((word, i) => (
-          <li key={i} className="flex gap-2">
-            <span className="w-5 text-right text-muted-foreground tabular-nums">
-              {i + 1}
-            </span>
-            <span className="text-foreground">{word}</span>
-          </li>
-        ))}
-      </ol>
+      <RecoveryPhrase words={words} />
       <Checkbox
         name="saved"
         label="I wrote down my recovery phrase."
@@ -341,9 +338,6 @@ function SetPassword({
   const [repeat, setRepeat] = useState("");
   const [touched, setTouched] = useState(false);
 
-  const tooShort = password.length < 8;
-  const mismatch = repeat !== password;
-
   return (
     <Page
       title="Set a password"
@@ -356,29 +350,18 @@ function SetPassword({
         onSubmit={(event) => {
           event.preventDefault();
           setTouched(true);
-          if (tooShort || mismatch) return;
+          if (!newPasswordValid(password, repeat)) return;
           create.mutate({ mnemonic, password });
         }}
       >
-        <PasswordField
+        <NewPasswordFields
           label="Password"
-          name="password"
-          autoComplete="new-password"
+          password={password}
+          repeat={repeat}
+          onPassword={setPassword}
+          onRepeat={setRepeat}
+          touched={touched}
           autoFocus
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          hint="Use at least 8 characters. A longer password is stronger."
-          error={touched && tooShort ? "Use at least 8 characters." : undefined}
-        />
-        <PasswordField
-          label="Repeat the password"
-          name="repeat"
-          autoComplete="new-password"
-          value={repeat}
-          onChange={(event) => setRepeat(event.target.value)}
-          error={
-            touched && mismatch ? "The passwords do not match." : undefined
-          }
         />
         {create.error && (
           <Notice tone="error">{errorMessage(create.error)}</Notice>

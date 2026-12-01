@@ -20,6 +20,8 @@
   --warning: #fdda24;
   --destructive: #ff8080;
   --line: rgb(245 245 240 / 0.1);
+  /* Form control edges: at least 3:1 on every background (WCAG 1.4.11). */
+  --input: #707070;
   --ring: #fdda24;
 }
 
@@ -38,6 +40,7 @@
     --warning: #705c00;
     --destructive: #b42318;
     --line: rgb(10 10 10 / 0.1);
+    --input: #808080;
     --ring: #705c00;
   }
 }
@@ -57,6 +60,7 @@
   --color-warning: var(--warning);
   --color-destructive: var(--destructive);
   --color-line: var(--line);
+  --color-input: var(--input);
   --color-ring: var(--ring);
 }
 
