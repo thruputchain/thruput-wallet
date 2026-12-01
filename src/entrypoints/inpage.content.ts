@@ -1,5 +1,6 @@
 import {
   parseWalletProviderError,
+  parseWalletSession,
   registerWalletProvider,
   WalletProviderError,
   type ProviderRequest,
@@ -26,7 +27,9 @@ export default defineContentScript({
   runAt: "document_start",
   world: "MAIN",
   main() {
-    if (window !== window.top) return;
+    // The same documents as the bridge: a sandboxed document has no bridge,
+    // so a provider there would never answer.
+    if (window !== window.top || window.origin !== location.origin) return;
 
     const pending = new Map<
       string,
@@ -39,9 +42,17 @@ export default defineContentScript({
       const data = event.data as Partial<ContentMessage> | null;
       if (data?.channel !== CONTENT_CHANNEL) return;
       if ("change" in data && data.change) {
+        // A frozen snapshot, so that no listener can change what the others
+        // get.
+        let session: WalletSession;
+        try {
+          session = parseWalletSession(data.change);
+        } catch {
+          return;
+        }
         for (const listener of [...listeners]) {
           try {
-            listener(data.change);
+            listener(session);
           } catch {
             // One page listener must not stop the others.
           }

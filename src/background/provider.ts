@@ -278,7 +278,13 @@ export function createProvider({
     return run;
   }
 
-  /** Deliver a change. True if delivered, false if the page is gone. */
+  /**
+   * Deliver a change. True if delivered, false if the page is gone, and
+   * "timeout" if the tab did not answer in time. A connect or disconnect
+   * reply waits for delivery, so a frozen tab that times out can get its
+   * reply before the change: a known limit, so that one tab cannot hold up
+   * every site.
+   */
   async function deliver(
     document: KnownDocument,
     next: WalletSession,
@@ -757,7 +763,11 @@ export function submissionError(error: unknown): WalletProviderError {
   return new WalletProviderError(-32603, sendFailureMessage(error));
 }
 
+/** The longest error message that the provider contract allows. */
+const MAX_ERROR_MESSAGE = 1024;
+
 function toErrorData(error: unknown): ProviderErrorData {
   const { code, message } = toProviderError(error);
-  return { code, message };
+  // A longer message would fail the page's parser, and lose its code.
+  return { code, message: message.slice(0, MAX_ERROR_MESSAGE) };
 }
