@@ -93,7 +93,8 @@ async function start() {
     connect: async () => ({
       client: node.client as unknown as CoreThruputClient,
       networkHash: HASH,
-      readNetworkHash: async () => HASH,
+      faucet: true,
+      refresh: async () => {},
     }),
   });
   const tokens = createTokens({ store, networks });
@@ -160,6 +161,16 @@ describe("sends", () => {
     ]);
     await expect(sends.confirm(prepared.id)).rejects.toThrow("no longer ready");
     expect(node.sent).toHaveLength(1);
+  });
+
+  it("decrypts the seed only to sign, not to prepare", async () => {
+    const { sends, accounts } = await start();
+    const seedFor = vi.spyOn(accounts, "seedFor");
+    const prepared = await sends.prepare(native("1"));
+    expect(seedFor).not.toHaveBeenCalled();
+
+    await sends.confirm(prepared.id);
+    expect(seedFor).toHaveBeenCalledOnce();
   });
 
   it.each([

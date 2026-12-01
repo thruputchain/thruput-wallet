@@ -7,9 +7,9 @@ import {
 } from "@thruputchain/client";
 import { readViews } from "@thruputchain/client/actions";
 import { ERC20, ERC20Metadata } from "@thruputchain/client/contracts";
-import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
 import { WalletError } from "@/shared/errors";
 import type { WalletNetwork, WalletToken } from "@/shared/messages";
+import { NATIVE_TOKEN } from "@/shared/tokens";
 import type { NetworksModule } from "./networks";
 import { MAX_SYMBOL, shown, visible } from "./preview-format";
 import type { Store } from "./store";
@@ -144,7 +144,7 @@ export function createTokens({ store, networks }: TokensOptions) {
         );
       }
       const base58 = toBase58(address);
-      if (base58 === toBase58(NATIVE_TOKEN_ADDRESS))
+      if (base58 === NATIVE_TOKEN)
         throw new WalletError(
           "invalidInput",
           "The native token is always shown",

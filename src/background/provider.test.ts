@@ -126,7 +126,8 @@ async function start({ ready }: { ready?: () => Promise<void> } = {}) {
     connect: async () => ({
       client: rpc as unknown as CoreThruputClient,
       networkHash: HASH,
-      readNetworkHash: async () => HASH,
+      faucet: true,
+      refresh: async () => {},
     }),
   });
   const connections = createConnections({ store });
@@ -573,7 +574,8 @@ describe("provider", () => {
       connect: async () => ({
         client: {} as CoreThruputClient,
         networkHash: HASH,
-        readNetworkHash: async () => HASH,
+        faucet: true,
+        refresh: async () => {},
       }),
     });
     const connections = createConnections({ store });

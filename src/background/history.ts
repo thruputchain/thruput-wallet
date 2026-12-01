@@ -11,7 +11,6 @@ import {
   readTransactionInput,
 } from "@thruputchain/client/actions";
 import { thruput_erc20_if } from "@thruputchain/client/contracts";
-import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
 import {
   SENT_SOURCE,
   type HistoryCursors,
@@ -19,7 +18,7 @@ import {
   type HistoryPage,
 } from "@/shared/messages";
 import { WalletError } from "@/shared/errors";
-import { NATIVE_DECIMALS } from "@/shared/tokens";
+import { NATIVE_DECIMALS, NATIVE_SYMBOL, NATIVE_TOKEN } from "@/shared/tokens";
 import type { NetworksModule } from "./networks";
 import { summaryOf, type PreviewsModule } from "./previews";
 import type { TokensModule } from "./tokens";
@@ -32,7 +31,6 @@ const PAGE_SIZE = 10;
  * end, so a source reads on until it finds entries, up to this limit.
  */
 const MAX_READS = 4;
-const NATIVE = toBase58(NATIVE_TOKEN_ADDRESS);
 const START = {
   start: { anchor: { kind: "atEnd" }, order: "descending" },
 } as const;
@@ -100,7 +98,11 @@ export function createHistory({ networks, tokens, previews }: HistoryOptions) {
       const { client, network } = await networks.connect();
       const owner = addressFromBase58(account);
       const tracked = [
-        { address: NATIVE, symbol: "native tokens", decimals: NATIVE_DECIMALS },
+        {
+          address: NATIVE_TOKEN,
+          symbol: NATIVE_SYMBOL,
+          decimals: NATIVE_DECIMALS,
+        },
         ...tokens.list(network),
       ];
       const page: HistoryPage = {

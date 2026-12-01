@@ -2,10 +2,12 @@ import { publicKeyToStrkey, secretSeedToStrkey } from "@thruputchain/client";
 import { CryptographicScheme } from "@thruputchain/protocol";
 import { describe, expect, it } from "vitest";
 import {
+  accountClaim,
   accountFromSeed,
   deriveSeed,
   generateMnemonic,
   normalizeMnemonic,
+  publicIdentity,
 } from "./keys";
 
 function stellarKeys(seed: Uint8Array) {
@@ -46,6 +48,16 @@ describe("SEP-0005 derivation", () => {
     const mnemonic = generateMnemonic();
     expect(() => deriveSeed(mnemonic, -1)).toThrow(RangeError);
     expect(() => deriveSeed(mnemonic, 2 ** 31)).toThrow(RangeError);
+  });
+});
+
+describe("accountClaim", () => {
+  it("matches the SDK account of the seed, from the public key only", () => {
+    const seed = deriveSeed(generateMnemonic(), 0);
+    const account = accountFromSeed(seed);
+    const claim = accountClaim(publicIdentity(seed).publicKey);
+    expect(claim.address).toEqual(account.address);
+    expect(claim.authClaim).toEqual(account.authClaim);
   });
 });
 

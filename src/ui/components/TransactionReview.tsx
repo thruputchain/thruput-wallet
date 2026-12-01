@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { formatUnits } from "@thruputchain/client";
 import type { TransactionSummary } from "@/shared/messages";
-import { NATIVE_DECIMALS } from "@/shared/tokens";
+import { NATIVE_DECIMALS, NATIVE_SYMBOL } from "@/shared/tokens";
 import { expiresIn, formatCount, shorten } from "../format";
 import { useShowAddress } from "../wallet";
 import { Notice } from "./Notice";
@@ -58,12 +58,12 @@ export function TransactionReview({
         >
           {formatCount(transaction.computeLimit)} (
           {formatUnits(BigInt(transaction.computeLimit), NATIVE_DECIMALS)}{" "}
-          native tokens)
+          {NATIVE_SYMBOL})
         </Detail>
         <Detail label="Free balance">
           {transaction.freeBalance === null
             ? "Unknown"
-            : `${formatUnits(BigInt(transaction.freeBalance), NATIVE_DECIMALS)} native tokens`}
+            : `${formatUnits(BigInt(transaction.freeBalance), NATIVE_DECIMALS)} ${NATIVE_SYMBOL}`}
         </Detail>
         <Detail label="Expires after block">
           {formatCount(transaction.expiryHeight)}

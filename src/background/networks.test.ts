@@ -1,9 +1,7 @@
 import {
   FUTURENET_RPC_URL,
   ThruputError,
-  type Cluster,
   type CoreThruputClient,
-  type NetworkInfo,
 } from "@thruputchain/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { browser } from "wxt/browser";
@@ -21,14 +19,17 @@ interface Endpoint {
   networkHash: string;
   airdrop: boolean;
   down?: boolean;
-  /** Delays `readNetworkHash` until it resolves, to order a race. */
-  readGate?: Promise<void>;
+  /** Delays `refresh` until it resolves, to order a race. */
+  refreshGate?: Promise<void>;
 }
 
 let endpoints: Record<string, Endpoint>;
 let time = 0;
 
-/** A fake RPC: the SDK's pin check and capability check, without HTTP. */
+/**
+ * A fake RPC: the SDK's pin check, capability check and discovery refresh,
+ * without HTTP.
+ */
 async function connectFake(
   rpcUrl: string,
   pin: string | null,
@@ -38,23 +39,25 @@ async function connectFake(
   if (!endpoint || endpoint.down) throw new Error("fetch failed");
   if (capabilities.includes("airdrop") && !endpoint.airdrop)
     throw new Error("missing capability");
-  if (pin !== null && pin !== endpoint.networkHash)
-    throw new ThruputError("networkMismatch", "The network changed", {
-      context: {
-        cluster: { capabilities: [] } as unknown as Cluster,
-        actual: { networkHash: new Uint8Array(32) } as unknown as NetworkInfo,
-      },
-    });
+  if (pin !== null && pin !== endpoint.networkHash) throw networkChange();
+  const connected = endpoint.networkHash;
   return {
     client: { rpcUrl } as unknown as CoreThruputClient,
-    networkHash: endpoint.networkHash,
-    readNetworkHash: async () => {
-      if (endpoint.readGate) await endpoint.readGate;
+    networkHash: connected,
+    faucet: endpoint.airdrop,
+    refresh: async () => {
+      if (endpoint.refreshGate) await endpoint.refreshGate;
       if (endpoint.down) throw new Error("fetch failed");
-      return endpoint.networkHash;
+      if (endpoint.networkHash !== connected) throw networkChange();
     },
   };
 }
+
+/** What the SDK throws when an endpoint is not on the pinned network. */
+const networkChange = () =>
+  new ThruputError("rpcIncompatible", "RPC network identity does not match", {
+    context: { kind: "network" },
+  });
 const connect = vi.fn(connectFake);
 
 beforeEach(() => {
@@ -190,6 +193,19 @@ describe("resets", () => {
     expect(session.epoch()).toBeGreaterThan(epoch);
     await expect(networks.client()).resolves.toBeDefined();
   });
+
+  it("reports a reset that a new connection finds as a change", async () => {
+    const before = await start();
+    await before.networks.client();
+    endpoints[FUTURENET_RPC_URL]!.networkHash = HASH_B;
+
+    // A restarted background has no cached client: the pinned connection
+    // itself fails.
+    const { networks } = await start();
+    await expect(networks.client()).rejects.toMatchObject({
+      code: "networkChanged",
+    });
+  });
 });
 
 describe("unreachable networks", () => {
@@ -239,6 +255,16 @@ describe("custom networks", () => {
       explorerUrl: null,
     });
     expect(session.epoch()).toBeGreaterThan(epoch);
+  });
+
+  it("reads the faucet from discovery, in one connection", async () => {
+    const { networks } = await start();
+    endpoints[CUSTOM_URL]!.airdrop = true;
+    expect(await networks.preview(CUSTOM_URL)).toMatchObject({
+      capabilities: ["airdrop"],
+    });
+    expect(connect).toHaveBeenCalledOnce();
+    expect(connect).toHaveBeenCalledWith(CUSTOM_URL, null, []);
   });
 
   it("refuses a network whose hash changed after the preview", async () => {
@@ -474,7 +500,7 @@ describe("robustness", () => {
     endpoint.networkHash = HASH_B;
     // The old client's check answers only after the reset and a new client.
     let release!: () => void;
-    endpoint.readGate = new Promise((resolve) => (release = resolve));
+    endpoint.refreshGate = new Promise((resolve) => (release = resolve));
     const stale = networks.client();
     await networks.confirmReset("futurenet", HASH_B);
     await networks.client();

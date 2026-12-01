@@ -1,8 +1,6 @@
 import {
   addressFromBase58,
-  createPubkeyAccount,
   defaultWalletAdapter,
-  Ed25519Signer,
   formatUnits,
   gasAmount,
   parseAddress,
@@ -10,13 +8,13 @@ import {
   prepareTransaction,
   toBase58,
   toHex0x,
+  walletGasLimit,
   type ContractAddress,
   type Transaction,
 } from "@thruputchain/client";
 import { readViews } from "@thruputchain/client/actions";
 import { ERC20 } from "@thruputchain/client/contracts";
 import { serializeTransaction } from "@thruputchain/client/transaction";
-import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
 import { WalletError } from "@/shared/errors";
 import type {
   PreparedSend,
@@ -24,8 +22,9 @@ import type {
   SendResult,
   WalletAccount,
 } from "@/shared/messages";
-import { NATIVE_DECIMALS } from "@/shared/tokens";
+import { NATIVE_DECIMALS, NATIVE_SYMBOL, NATIVE_TOKEN } from "@/shared/tokens";
 import type { AccountsModule } from "./accounts";
+import { accountClaim } from "./keys";
 import type { NetworksModule } from "./networks";
 import type { PreviewsModule } from "./previews";
 import type { SessionModule } from "./session";
@@ -39,23 +38,34 @@ import {
 } from "./transactions";
 
 /**
- * Compute limits for the wallet's own transfers. Measured on a local node
- * (hog-devnode 0.1.37): the whole transaction used about 41,000 gas for a
- * native transfer and 44,000 for the example ERC20, for new and existing
- * recipients alike. Other tokens can do more work, so the margins are wide.
- * A limit costs nothing: it only reserves free balance while the
- * transaction waits.
+ * The DefaultWallet's own work in a transfer, added to the call's budget.
+ * Measured on a local node (hog-devnode 0.1.37): the whole transaction used
+ * about 41,000 gas for a native transfer and 44,000 for the example ERC20,
+ * for new and existing recipients alike.
+ */
+const WALLET_OVERHEAD = gasAmount(200_000n);
+
+function limits(call: bigint) {
+  const gas = gasAmount(call);
+  return {
+    call: gas,
+    root: walletGasLimit([{ gas_limit: gas }], WALLET_OVERHEAD),
+  };
+}
+
+/**
+ * Compute limits for the wallet's own transfers. Other tokens can do more
+ * work than the example ERC20, so the margins are wide. A limit costs
+ * nothing: it only reserves free balance while the transaction waits.
  */
 export const SEND_LIMITS = {
-  native: { call: 200_000n, root: 400_000n },
-  token: { call: 500_000n, root: 1_000_000n },
+  native: limits(200_000n),
+  token: limits(500_000n),
 } as const;
 /** A prepared send waits this long for the user to confirm it. */
 const PREPARED_TTL_MS = 2 * 60_000;
 /** Blocks left before expiry that a send needs to have a fair chance. */
 const EXPIRY_MARGIN = 10n;
-const NATIVE_SYMBOL = "native tokens";
-const NATIVE = toBase58(NATIVE_TOKEN_ADDRESS);
 
 /** A transfer that the user reviews before the wallet signs it. */
 interface Prepared {
@@ -105,19 +115,6 @@ export function createSends({
     return account;
   }
 
-  /** The account's key as an SDK account, for its auth claim. */
-  async function sdkAccount(account: WalletAccount) {
-    const seed = await accounts.seedFor(account.id);
-    try {
-      return createPubkeyAccount({
-        signer: Ed25519Signer.fromSeed(seed),
-        nonce: 0n,
-      });
-    } finally {
-      seed.fill(0);
-    }
-  }
-
   return {
     /** Check a transfer and prepare it for review. Nothing is signed. */
     async prepare(request: SendRequest): Promise<PreparedSend> {
@@ -137,7 +134,11 @@ export function createSends({
       transactions.assertRoom(network.id, 0);
       const native = request.token === null;
       const token = native
-        ? { address: NATIVE, symbol: NATIVE_SYMBOL, decimals: NATIVE_DECIMALS }
+        ? {
+            address: NATIVE_TOKEN,
+            symbol: NATIVE_SYMBOL,
+            decimals: NATIVE_DECIMALS,
+          }
         : tokens.list(network).find((entry) => entry.address === request.token);
       if (!token)
         throw new WalletError(
@@ -160,7 +161,7 @@ export function createSends({
       const showNative = (value: bigint) =>
         `${formatUnits(value, NATIVE_DECIMALS)} ${NATIVE_SYMBOL}`;
 
-      const limits = native ? SEND_LIMITS.native : SEND_LIMITS.token;
+      const budget = native ? SEND_LIMITS.native : SEND_LIMITS.token;
       const tokenAddress = addressFromBase58(token.address);
       const balanceOf = async (owner: ContractAddress) =>
         native
@@ -197,10 +198,10 @@ export function createSends({
           "invalidInput",
           `Not enough ${token.symbol}. The account holds ${show(held)}.`,
         );
-      if (limits.root > free)
+      if (budget.root > free)
         throw new WalletError(
           "invalidInput",
-          `The account's free balance must cover the compute limit of ${showNative(limits.root)}. It holds ${showNative(free)}.`,
+          `The account's free balance must cover the compute limit of ${showNative(budget.root)}. It holds ${showNative(free)}.`,
         );
 
       // A new recipient's first balance needs a storage deposit.
@@ -236,14 +237,15 @@ export function createSends({
 
       const transfer = ERC20.v0_1.transfer.invocation(
         tokenAddress,
-        gasAmount(limits.call),
+        budget.call,
         { receiver: recipient, amount },
       );
-      const owner = await sdkAccount(account);
+      // The review needs no seed: the wallet decrypts it only to sign.
+      const owner = accountClaim(account.publicKey);
       const transaction = await prepareTransaction(client, owner, {
         invocation: defaultWalletAdapter.createRootInvocation(
           addressFromBase58(account.address),
-          { invocation: transfer, gasLimit: gasAmount(limits.root) },
+          { invocation: transfer, gasLimit: budget.root },
         ),
       }).catch(() => {
         throw unreachable();
@@ -285,7 +287,6 @@ export function createSends({
       };
     },
 
-    /** Sign, record and send the transfer that the user reviewed. */
     /**
      * Sign, record and send the transfer that the user reviewed. When the
      * wallet cannot tell whether the send reached the network, it returns
