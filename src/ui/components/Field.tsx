@@ -12,7 +12,7 @@ import {
 import { IconButton } from "./Button";
 
 const control =
-  "w-full rounded-lg bg-surface px-3 py-2 text-sm/5 text-foreground inset-ring inset-ring-line placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:-outline-offset-1 aria-invalid:inset-ring-destructive";
+  "w-full rounded-lg bg-surface px-3 py-2 text-sm/5 text-foreground inset-ring inset-ring-input placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:-outline-offset-1 aria-invalid:inset-ring-destructive";
 
 interface FieldFrameProps {
   label: string;
@@ -202,7 +202,7 @@ export function Select({
       <div className="inline-grid min-w-0 grid-cols-[1fr_--spacing(8)]">
         <select
           id={id}
-          className="col-span-full row-start-1 min-w-0 appearance-none truncate rounded-lg bg-surface py-1.5 pr-8 pl-3 text-sm/5 font-medium text-foreground inset-ring inset-ring-line hover:bg-surface-hover"
+          className="col-span-full row-start-1 min-w-0 appearance-none truncate rounded-lg bg-surface py-1.5 pr-8 pl-3 text-sm/5 font-medium text-foreground inset-ring inset-ring-input hover:bg-surface-hover"
           {...props}
         >
           {children}
@@ -238,7 +238,7 @@ export function Checkbox({
           <input
             id={id}
             type="checkbox"
-            className="col-start-1 row-start-1 appearance-none rounded-sm border border-line bg-surface checked:border-primary checked:bg-primary focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50 forced-colors:appearance-auto"
+            className="col-start-1 row-start-1 appearance-none rounded-sm border border-input bg-surface checked:border-primary checked:bg-primary focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50 forced-colors:appearance-auto"
             {...props}
           />
           <svg
@@ -297,7 +297,7 @@ export function Switch({
         aria-checked={checked}
         aria-describedby={description ? descriptionId : undefined}
         onClick={() => onChange(!checked)}
-        className="group mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-line bg-surface-hover p-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 aria-checked:border-primary aria-checked:bg-primary forced-colors:border-[ButtonText]"
+        className="group mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-input bg-surface-hover p-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 aria-checked:border-primary aria-checked:bg-primary forced-colors:border-[ButtonText]"
       >
         <span
           aria-hidden="true"
