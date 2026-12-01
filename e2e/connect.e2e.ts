@@ -3,7 +3,9 @@ import {
   callWallet,
   decide,
   openDapp,
+  PASSWORD,
   startWallet,
+  waitFor,
   waitForApproval,
   waitForText,
   type WalletSetup,
@@ -42,5 +44,58 @@ describe(`connect (${BROWSER})`, () => {
     await waitForText(dapp, "status", "disconnected");
     const sites = await callWallet(setup.wallet, "listConnections");
     expect(sites).toEqual([]);
+  });
+
+  /**
+   * The wallet sends a session change to the page when its own state
+   * changes, not only when the page asks. The dapp shows each one.
+   */
+  it("follows the wallet's lock, unlock, revoke and network changes", async () => {
+    const dapp = await openDapp(setup);
+    await dapp.click("Connect");
+    await decide(
+      await waitForApproval(setup.browser, "Connect to 127.0.0.1"),
+      "Connect",
+    );
+    await waitForText(dapp, "status", "connected");
+
+    // A locked wallet shows no accounts to any site.
+    await callWallet(setup.wallet, "lock");
+    await waitForText(dapp, "status", "disconnected");
+    await callWallet(setup.wallet, "unlock", { password: PASSWORD });
+    await waitForText(dapp, "status", "connected");
+    expect(await dapp.text("address")).toBe(setup.account.address);
+
+    // Connections belong to a network: on another one, the site sees none.
+    const state = await callWallet(setup.wallet, "getState");
+    const own = state.network.id;
+    await callWallet(setup.wallet, "selectNetwork", { id: "local" });
+    await waitForText(dapp, "status", "disconnected");
+    await callWallet(setup.wallet, "selectNetwork", { id: own });
+    await waitForText(dapp, "status", "connected");
+
+    // The user revokes the site in the wallet.
+    await callWallet(setup.wallet, "revokeConnection", {
+      origin: new URL(setup.dappUrl).origin,
+    });
+    await waitForText(dapp, "status", "disconnected");
+  });
+
+  it("ends a waiting request when the wallet locks", async () => {
+    const dapp = await openDapp(setup);
+    await dapp.click("Connect");
+    await decide(
+      await waitForApproval(setup.browser, "Connect to 127.0.0.1"),
+      "Connect",
+    );
+    await waitForText(dapp, "status", "connected");
+
+    await dapp.click("Sign transfer");
+    const approval = await waitForApproval(setup.browser, "Sign for 127.0.0.1");
+    await callWallet(setup.wallet, "lock");
+    await waitFor(() => approval.isClosed(), "the approval window to close");
+    await waitForText(dapp, "result", "error userRejected");
+    await waitForText(dapp, "status", "disconnected");
+    await callWallet(setup.wallet, "unlock", { password: PASSWORD });
   });
 });
