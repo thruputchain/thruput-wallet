@@ -49,6 +49,32 @@ describe(`sign and submit (${BROWSER})`, () => {
     await waitForText(dapp, "status", "connected");
   }
 
+  /** The wallet tracks a transaction that it sent to its outcome. */
+  function waitForOutcome(hash: string) {
+    return waitFor(
+      async () =>
+        (
+          await callWallet<{ hash: string; state: string }[]>(
+            setup.wallet,
+            "listTransactions",
+          )
+        ).some((entry) => entry.hash === hash && entry.state === "succeeded"),
+      "the wallet to record the outcome",
+    );
+  }
+
+  /** The hash of a transaction that the dapp executed. */
+  function executed() {
+    return waitFor(
+      async () => {
+        const text = await dapp.text("result");
+        return text.startsWith("executed ") && text.slice("executed ".length);
+      },
+      "the execution",
+      { context: () => dapp.bodyText() },
+    );
+  }
+
   /** Ask the dapp to sign, and wait for the approval window. */
   async function requestSignature(button = "Sign transfer") {
     await dapp.click(button);
@@ -86,17 +112,7 @@ describe(`sign and submit (${BROWSER})`, () => {
       hashFromBase58(hash),
     );
     expect(receipt).toBeDefined();
-    // The wallet tracks the transaction to its outcome.
-    await waitFor(
-      async () =>
-        (
-          await callWallet<{ hash: string; state: string }[]>(
-            setup.wallet,
-            "listTransactions",
-          )
-        ).some((entry) => entry.hash === hash && entry.state === "succeeded"),
-      "the wallet to record the outcome",
-    );
+    await waitForOutcome(hash);
 
     await dapp.click("Submit");
     await waitForText(dapp, "result", "error 4100");
@@ -108,6 +124,48 @@ describe(`sign and submit (${BROWSER})`, () => {
     const hash = await dapp.text("hash");
     await dapp.click("Submit");
     await waitForText(dapp, "result", `submitted ${hash}`);
+  });
+
+  it("advertises its batch limit", async () => {
+    await dapp.click("Check capabilities");
+    await waitForText(dapp, "result", "maxCalls 16");
+  });
+
+  it("executes with useExecute, and the dapp observes the receipt", async () => {
+    await decide(await requestSignature("Execute transfer"), "Sign");
+    const hash = await executed();
+    // The dapp saved the hash in onSigned, before the wallet sent it.
+    expect(await dapp.text("pending")).toBe(hash);
+    await waitForText(dapp, "receipt", "succeeded");
+    await waitForOutcome(hash);
+  });
+
+  it("executes its largest batch as typed calls", async () => {
+    const approval = await requestSignature("Execute calls");
+    // Every call shows: none is left out of the review.
+    expect(await approval.bodyText()).not.toContain("not shown");
+    await decide(approval, "Sign");
+    await waitForText(dapp, "result", "executed 16 calls");
+    await waitForText(dapp, "receipt", "succeeded");
+  });
+
+  it("refuses a batch with more calls than it can show, without a prompt", async () => {
+    await dapp.click("Sign oversized batch");
+    await waitForText(dapp, "result", "error -32602");
+  });
+
+  it("deploys a contract", async () => {
+    const approval = await requestSignature("Deploy");
+    expect(await approval.bodyText()).toContain("Deploy a contract");
+    await decide(approval, "Sign");
+    const address = await waitFor(async () => {
+      const text = await dapp.text("result");
+      return text.startsWith("deployed ") && text.slice("deployed ".length);
+    }, "the deployment");
+    const { deployment } = await client.getContractDeployment({
+      address: addressFromBase58(address),
+    });
+    expect(deployment).not.toBeNull();
   });
 
   it("warns about a wallet call that grants authority", async () => {
@@ -131,12 +189,12 @@ describe(`sign and submit (${BROWSER})`, () => {
 
   it("rejects when the user rejects", async () => {
     await decide(await requestSignature(), "Reject");
-    await waitForText(dapp, "result", "error 4001");
+    await waitForText(dapp, "result", "error userRejected");
   });
 
   it("rejects when the user closes the approval window", async () => {
     const approval = await requestSignature();
     await approval.close();
-    await waitForText(dapp, "result", "error 4001");
+    await waitForText(dapp, "result", "error userRejected");
   });
 });

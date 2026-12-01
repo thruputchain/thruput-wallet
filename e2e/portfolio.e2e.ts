@@ -8,12 +8,15 @@ import {
   Ed25519Signer,
   gasAmount,
   formatUnits,
+  hashFromBase58,
   localnet,
   parseUnits,
   prepareContractDeployment,
   rv32Contract,
   toBase58,
+  walletGasLimit,
   type ContractAddress,
+  type Invocation,
 } from "@thruputchain/client";
 import { ERC20, ERC20Metadata } from "@thruputchain/client/contracts";
 import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
@@ -28,6 +31,8 @@ import {
 
 const BROWSER = process.env.E2E_BROWSER ?? "chromium";
 const GAS = gasAmount(5_000_000n);
+/** The DefaultWallet's own work around a call, with a wide margin. */
+const WALLET_OVERHEAD = gasAmount(5_000_000n);
 
 /** A funded account on the test node, outside the wallet. */
 async function funder(rpcUrl: string) {
@@ -39,6 +44,17 @@ async function funder(rpcUrl: string) {
   const wallet = createWalletClient({ client, account });
   await wallet.requestAirdrop();
   return wallet;
+}
+
+/** Execute one call from a funded account, and wait for success. */
+function executeCall(
+  wallet: Awaited<ReturnType<typeof funder>>,
+  invocation: Invocation,
+) {
+  return wallet.executeAndWait({
+    invocation,
+    gasLimit: walletGasLimit([invocation], WALLET_OVERHEAD),
+  });
 }
 
 describe(`portfolio and sends (${BROWSER})`, () => {
@@ -77,13 +93,13 @@ describe(`portfolio and sends (${BROWSER})`, () => {
     // Tokens that arrive from elsewhere show after a refresh.
     const other = await funder(setup.node.rpcUrl);
     const sent = parseUnits("1.5", 7);
-    await other.executeAndWait({
-      invocation: ERC20.v0_1.transfer.invocation(NATIVE_TOKEN_ADDRESS, GAS, {
+    await executeCall(
+      other,
+      ERC20.v0_1.transfer.invocation(NATIVE_TOKEN_ADDRESS, GAS, {
         receiver: addressFromBase58(setup.account.address),
         amount: sent,
       }),
-      gasLimit: gasAmount(10_000_000n),
-    });
+    );
     await wallet.click("Refresh balances");
     await waitForText(
       wallet,
@@ -114,21 +130,21 @@ describe(`portfolio and sends (${BROWSER})`, () => {
         },
       ),
     });
-    await owner.executeAndWait({
-      invocation: ERC20.v0_1.mint.invocation(deployment.address, GAS, {
+    await executeCall(
+      owner,
+      ERC20.v0_1.mint.invocation(deployment.address, GAS, {
         receiver: owner.account.address,
         amount: 1_500_000n,
       }),
-      gasLimit: gasAmount(10_000_000n),
-    });
+    );
     // A transfer, not a mint, so the history shows it as received.
-    await owner.executeAndWait({
-      invocation: ERC20.v0_1.transfer.invocation(deployment.address, GAS, {
+    await executeCall(
+      owner,
+      ERC20.v0_1.transfer.invocation(deployment.address, GAS, {
         receiver: addressFromBase58(setup.account.address),
         amount: 1_500_000n,
       }),
-      gasLimit: gasAmount(10_000_000n),
-    });
+    );
 
     token = deployment.address;
     const { wallet } = setup;
@@ -148,8 +164,11 @@ describe(`portfolio and sends (${BROWSER})`, () => {
     await wallet.click("Review");
   }
 
-  /** Confirm the review, and wait until the transfer commits. */
-  async function send() {
+  /**
+   * Confirm the review, and wait until the transfer commits. Returns the
+   * block that holds it.
+   */
+  async function send(): Promise<bigint> {
     const { wallet } = setup;
     await wallet.click("Send");
     const hash = await waitFor(
@@ -168,6 +187,8 @@ describe(`portfolio and sends (${BROWSER})`, () => {
       "the transfer to commit",
     );
     await wallet.click("Done");
+    return (await client.waitForTransactionReceipt(hashFromBase58(hash)))
+      .blockHeight;
   }
 
   it("refuses a send above the balance", async () => {
@@ -204,6 +225,7 @@ describe(`portfolio and sends (${BROWSER})`, () => {
       toBase58(other.account.address),
     );
     await send();
+    // getBalance has no freshness floor, so wait for the new balance.
     await waitFor(
       async () =>
         (await client.getBalance({ address: other.account.address }))
@@ -230,19 +252,15 @@ describe(`portfolio and sends (${BROWSER})`, () => {
       "the deposit note",
       { context: () => setup.wallet.bodyText() },
     );
-    await send();
-    // A read right after the receipt can see the state before it.
-    await waitFor(
-      async () =>
-        (
-          await ERC20.v0_1.getBalanceOf.view({
-            client,
-            address: token,
-            args: { addr: recipient },
-          })
-        ).value === 500_000n,
-      "the recipient's token balance",
-    );
+    const block = await send();
+    // The node reads at or after the transfer's block, so one read is enough.
+    const { value } = await ERC20.v0_1.getBalanceOf.view({
+      client,
+      address: token,
+      args: { addr: recipient },
+      minStateBlockHeight: block,
+    });
+    expect(value).toBe(500_000n);
   });
 
   it("shows the history that the node indexed for the account", async () => {
@@ -310,13 +328,13 @@ describe(`portfolio and sends (${BROWSER})`, () => {
     );
     // Refresh shows a transfer that arrived while Activity was open.
     const sender = await funder(setup.node.rpcUrl);
-    await sender.executeAndWait({
-      invocation: ERC20.v0_1.transfer.invocation(NATIVE_TOKEN_ADDRESS, GAS, {
+    await executeCall(
+      sender,
+      ERC20.v0_1.transfer.invocation(NATIVE_TOKEN_ADDRESS, GAS, {
         receiver: addressFromBase58(account.address),
         amount: parseUnits("0.25", 7),
       }),
-      gasLimit: gasAmount(10_000_000n),
-    });
+    );
     await wallet.click("Refresh");
     await waitFor(
       async () =>

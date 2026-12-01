@@ -2,15 +2,36 @@ import {
   addressFromBase58,
   createThruputClient,
   gasAmount,
+  isThruputError,
   localnet,
+  parseUnits,
+  prepareContractDeployment,
+  rv32Contract,
+  toBase58,
   toHex0x,
+  walletGasLimit,
+  type Invocation,
+  type TransactionReceipt,
 } from "@thruputchain/client";
 import { DefaultWallet, ERC20 } from "@thruputchain/client/contracts";
 import { serializeTransaction } from "@thruputchain/client/transaction";
-import type { SignTransactionResult } from "@thruputchain/client/provider";
-import { NATIVE_TOKEN_ADDRESS, XdrWriter } from "@thruputchain/protocol";
+import {
+  MAX_DEFAULT_WALLET_CALLS,
+  parseSubmitTransactionResult,
+  parseWalletProviderError,
+  type SignTransactionResult,
+} from "@thruputchain/client/provider";
+import type { PendingWalletTransaction } from "@thruputchain/client/wallet";
+import {
+  authTokenPayload,
+  codec,
+  NATIVE_TOKEN_ADDRESS,
+  XdrWriter,
+} from "@thruputchain/protocol";
 import {
   useBalance,
+  useExecute,
+  useWaitForTransactionReceipt,
   useWallet,
   useWalletClient,
   WalletProvider,
@@ -19,25 +40,70 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 
-/** A transfer of one base unit of the native token to the account itself. */
+/** Gas for one native transfer. */
+const TRANSFER_GAS = gasAmount(500_000n);
+/** The DefaultWallet's own work around its calls, with a wide margin. */
+const WALLET_OVERHEAD = gasAmount(1_000_000n);
+/** Where the dapp saves a signed transaction before the wallet sends it. */
+const PENDING_KEY = "thruput:pending";
+
+/** A typed transfer of one base unit of the native token to the account itself. */
 function selfTransfer(address: string) {
   return ERC20.v0_1.transfer.call({
     address: NATIVE_TOKEN_ADDRESS,
-    gasLimit: gasAmount(500_000n),
+    gasLimit: TRANSFER_GAS,
     args: { receiver: addressFromBase58(address), amount: 1n },
-  }).invocation;
+  });
+}
+
+/** A call inside a `DefaultWallet.execute` root, with the tokens it gets. */
+function walletCall(
+  invocation: Invocation,
+  tokens: { case: "Minted"; value: [bigint] }[] = [],
+) {
+  return {
+    target: invocation.invoked_address,
+    entrypoint: invocation.entrypoint,
+    gas_limit: invocation.gas_limit,
+    calldata: invocation.calldata,
+    tokens,
+  };
 }
 
 /**
- * The wallet's numeric provider code. The SDK adapter keeps it in
- * `context.providerCode`; the raw provider throws it as `code`.
+ * An error for the page. Errors from the SDK adapter have named codes, such
+ * as `userRejected`. Errors from the raw provider have wire codes, such as
+ * 4100.
  */
-function errorCode(error: unknown): string {
-  const { code, context } = error as {
-    code?: unknown;
-    context?: { providerCode?: number };
-  };
-  return String(context?.providerCode ?? code ?? error);
+function describeError(error: unknown): string {
+  if (isThruputError(error)) return `error ${error.code}`;
+  try {
+    return `error ${parseWalletProviderError(error).code}`;
+  } catch {
+    return `error ${String(error)}`;
+  }
+}
+
+/** Whether a receipt shows successful execution. */
+function succeeded(receipt: TransactionReceipt): boolean {
+  const { execution } = receipt;
+  return "result" in execution && execution.result === "return";
+}
+
+/**
+ * Save signed evidence before the wallet broadcasts it, as an app must, so
+ * that a reload can observe the original hash instead of signing again.
+ */
+function savePending(pending: PendingWalletTransaction) {
+  localStorage.setItem(
+    PENDING_KEY,
+    JSON.stringify({
+      hash: pending.hash,
+      networkHash: pending.networkHash,
+      account: pending.account.address,
+      signedTransaction: pending.signedTransaction,
+    }),
+  );
 }
 
 /**
@@ -45,38 +111,57 @@ function errorCode(error: unknown): string {
  * an app would. `?rpc=` is the RPC URL of the test node. Elements that tests
  * read have a `data-testid`.
  *
- * It signs through the SDK adapter, which verifies each result, and submits
- * through the raw provider, so a test can send the same bytes twice.
+ * Most flows use the SDK adapter, which checks each wallet result. A few use
+ * the raw provider on purpose, to test the wallet's own checks: the adapter
+ * would refuse those requests before they reach the wallet.
  */
 function App() {
   const wallet = useWallet();
   const walletClient = useWalletClient();
   const balance = useBalance();
+  const execute = useExecute();
   const [signed, setSigned] = useState<SignTransactionResult | null>(null);
+  const [pending, setPending] = useState<string | null>(null);
+  const receipt = useWaitForTransactionReceipt({ hash: pending });
   const [result, setResult] = useState("");
 
   function run(task: () => Promise<string>) {
     setResult("waiting");
-    task().then(setResult, (error: unknown) =>
-      setResult(`error ${errorCode(error)}`),
-    );
+    task().then(setResult, (error: unknown) => setResult(describeError(error)));
+  }
+
+  function connected() {
+    if (!walletClient || !wallet.provider || !wallet.address)
+      throw new Error("Not connected");
+    return {
+      walletClient,
+      provider: wallet.provider,
+      address: wallet.address,
+    };
+  }
+
+  /** Save the evidence, and observe the hash with the receipt hook. */
+  function onSigned(transaction: PendingWalletTransaction) {
+    savePending(transaction);
+    setPending(transaction.hash);
   }
 
   const sign = (calls: number) =>
     run(async () => {
-      if (!walletClient || !wallet.address) throw new Error("Not connected");
-      const transfers = Array.from({ length: calls }, () =>
-        selfTransfer(wallet.address!),
+      const { walletClient, address } = connected();
+      const invocations = Array.from(
+        { length: calls },
+        () => selfTransfer(address).invocation,
       );
       const transaction =
         calls === 1
           ? await walletClient.prepareExecution({
-              invocation: transfers[0]!,
+              invocation: invocations[0]!,
               gasLimit: gasAmount(1_000_000n),
             })
           : await walletClient.prepareBatchExecution({
-              invocations: transfers,
-              gasLimit: gasAmount(BigInt(calls) * 1_000_000n),
+              invocations,
+              gasLimit: walletGasLimit(invocations, WALLET_OVERHEAD),
             });
       setSigned(await walletClient.signTransaction(transaction));
       return "signed";
@@ -85,43 +170,130 @@ function App() {
   /**
    * Sign a wallet call that mints one auth token for the native token
    * contract. The wallet must warn about it. The test never submits it.
+   * The SDK builds no root that mints, so this one uses the generated
+   * DefaultWallet binding.
    */
   const signGrant = () =>
     run(async () => {
-      if (!walletClient || !wallet.provider || !wallet.address)
-        throw new Error("Not connected");
+      const { walletClient, address } = connected();
+      const transfer = selfTransfer(address).invocation;
       const prepared = await walletClient.prepareExecution({
-        invocation: selfTransfer(wallet.address),
+        invocation: transfer,
         gasLimit: gasAmount(1_000_000n),
       });
       const grant = new XdrWriter();
-      grant.writeFixedOpaque(NATIVE_TOKEN_ADDRESS, 32);
-      grant.writeVarOpaque(new Uint8Array([1, 2, 3]), 256);
-      grant.writeUint32(0n);
-      const transfer = selfTransfer(wallet.address);
+      codec.AuthTokenNode.encode(grant, {
+        consumer_address: NATIVE_TOKEN_ADDRESS,
+        payload: authTokenPayload(new Uint8Array([1, 2, 3])),
+        child_nodes: [],
+      });
+      await walletClient.signTransaction({
+        ...prepared,
+        invocation: DefaultWallet.v0_1.execute.invocation(
+          addressFromBase58(address),
+          prepared.invocation.gas_limit,
+          {
+            mints: [grant.finish()],
+            calls: [walletCall(transfer, [{ case: "Minted", value: [0n] }])],
+          },
+        ),
+      });
+      return "signed";
+    });
+
+  /**
+   * Submit the signed bytes through the raw provider. The adapter forgets
+   * its approval after one submission, so only the raw provider can test
+   * that the wallet refuses a second one.
+   */
+  const submit = () =>
+    run(async () => {
+      const { provider, address } = connected();
+      if (!signed) throw new Error("Sign first");
+      const reply = parseSubmitTransactionResult(
+        await provider.request({
+          method: "submitTransaction",
+          params: {
+            account: address,
+            networkHash: wallet.networkHash,
+            signedTransaction: signed.signedTransaction,
+          },
+        }),
+      );
+      return `submitted ${reply.hash}`;
+    });
+
+  const checkCapabilities = () =>
+    run(async () => {
+      const { atomicBatch } = await connected().walletClient.getCapabilities();
+      return `maxCalls ${atomicBatch?.maxCalls ?? "none"}`;
+    });
+
+  /** One transfer with `useExecute`: sign, save, submit and wait. */
+  const executeTransfer = () =>
+    run(async () => {
+      const { address } = connected();
+      const invocation = selfTransfer(address).invocation;
+      const { transactionHash } = await execute.mutateAsync({
+        request: {
+          invocation,
+          gasLimit: walletGasLimit([invocation], WALLET_OVERHEAD),
+        },
+        options: { onSigned },
+      });
+      return `executed ${toBase58(transactionHash)}`;
+    });
+
+  /** The wallet's largest batch, as typed calls with decoded results. */
+  const executeCalls = () =>
+    run(async () => {
+      const { walletClient, address } = connected();
+      const calls = Array.from({ length: MAX_DEFAULT_WALLET_CALLS }, () =>
+        selfTransfer(address),
+      );
+      const { values } = await walletClient.executeCallsAndWait(
+        {
+          calls,
+          gasLimit: walletGasLimit(
+            calls.map((call) => call.invocation),
+            WALLET_OVERHEAD,
+          ),
+        },
+        { onSigned },
+      );
+      return `executed ${values.length} calls`;
+    });
+
+  /**
+   * Ask the wallet to sign one call more than it can show. The SDK refuses
+   * to build this batch, so the dapp builds the root itself and sends it
+   * through the raw provider: the wallet must refuse it.
+   */
+  const signOversizedBatch = () =>
+    run(async () => {
+      const { walletClient, provider, address } = connected();
+      const transfer = selfTransfer(address).invocation;
+      const prepared = await walletClient.prepareExecution({
+        invocation: transfer,
+        gasLimit: gasAmount(1_000_000n),
+      });
       const transaction = {
         ...prepared,
         invocation: DefaultWallet.v0_1.execute.invocation(
-          addressFromBase58(wallet.address),
-          gasAmount(1_000_000n),
+          addressFromBase58(address),
+          prepared.invocation.gas_limit,
           {
-            mints: [grant.finish()],
-            calls: [
-              {
-                target: transfer.invoked_address,
-                entrypoint: transfer.entrypoint,
-                gas_limit: transfer.gas_limit,
-                calldata: transfer.calldata,
-                tokens: [{ case: "Minted", value: [0n] }],
-              },
-            ],
+            mints: [],
+            calls: Array.from({ length: MAX_DEFAULT_WALLET_CALLS + 1 }, () =>
+              walletCall(transfer),
+            ),
           },
         ),
       };
-      await wallet.provider.request({
+      await provider.request({
         method: "signTransaction",
         params: {
-          account: wallet.address,
+          account: address,
           networkHash: wallet.networkHash,
           transaction: toHex0x(serializeTransaction(transaction)),
         },
@@ -129,19 +301,23 @@ function App() {
       return "signed";
     });
 
-  const submit = () =>
+  /** Deploy the example ERC20 contract from the account. */
+  const deploy = () =>
     run(async () => {
-      if (!wallet.provider || !wallet.address || !signed)
-        throw new Error("Sign first");
-      const reply = (await wallet.provider.request({
-        method: "submitTransaction",
-        params: {
-          account: wallet.address,
-          networkHash: wallet.networkHash,
-          signedTransaction: signed.signedTransaction,
-        },
-      })) as { hash: string };
-      return `submitted ${reply.hash}`;
+      const { walletClient, address } = connected();
+      const artifact = await fetch(
+        new URL("../fixtures/erc20.rv32a", import.meta.url),
+      ).then((response) => response.arrayBuffer());
+      const deployment = prepareContractDeployment({
+        deployer: addressFromBase58(address),
+        contract: rv32Contract(new Uint8Array(artifact)),
+      });
+      const deployed = await walletClient.deployContractAndWait(
+        deployment,
+        { gasLimit: gasAmount(20_000_000n), amount: parseUnits("1", 7) },
+        { onSigned },
+      );
+      return `deployed ${toBase58(deployed.address)}`;
     });
 
   return (
@@ -156,6 +332,14 @@ function App() {
       <p data-testid="error">{wallet.error?.message ?? ""}</p>
       <p data-testid="result">{result}</p>
       <p data-testid="hash">{signed?.hash ?? ""}</p>
+      <p data-testid="pending">{pending ?? ""}</p>
+      <p data-testid="receipt">
+        {receipt.data
+          ? succeeded(receipt.data)
+            ? "succeeded"
+            : "failed"
+          : receipt.status}
+      </p>
       <button type="button" onClick={() => void wallet.connect()}>
         Connect
       </button>
@@ -173,6 +357,21 @@ function App() {
       </button>
       <button type="button" onClick={signGrant}>
         Sign grant
+      </button>
+      <button type="button" onClick={checkCapabilities}>
+        Check capabilities
+      </button>
+      <button type="button" onClick={executeTransfer}>
+        Execute transfer
+      </button>
+      <button type="button" onClick={executeCalls}>
+        Execute calls
+      </button>
+      <button type="button" onClick={signOversizedBatch}>
+        Sign oversized batch
+      </button>
+      <button type="button" onClick={deploy}>
+        Deploy
       </button>
     </main>
   );

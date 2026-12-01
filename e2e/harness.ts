@@ -38,6 +38,9 @@ export async function serveDapp(): Promise<{ url: string; close(): void }> {
   return { url: `http://127.0.0.1:${port}/`, close: () => server.close() };
 }
 
+/** A value that `if (value)` accepts. */
+type Truthy<T> = Exclude<T, null | undefined | false | "" | 0 | 0n>;
+
 /** Wait until `check` returns a truthy value, and return it. */
 export async function waitFor<T>(
   check: () => Promise<T>,
@@ -50,13 +53,13 @@ export async function waitFor<T>(
     /** Extra detail for the failure message, such as the page's text. */
     context?: () => Promise<string>;
   } = {},
-): Promise<T> {
+): Promise<Truthy<T>> {
   const deadline = Date.now() + timeoutMs;
   let last: unknown;
   while (Date.now() < deadline) {
     try {
       const value = await check();
-      if (value) return value;
+      if (value) return value as Truthy<T>;
       last = value;
     } catch (error) {
       last = error;
