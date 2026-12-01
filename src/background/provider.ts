@@ -312,17 +312,20 @@ export function createProvider({
   }
 
   /**
-   * Send each known document its session if it changed. Waits until each
-   * content script has passed the change to its page.
+   * Retire stale approvals at once, then send each known document its session
+   * if it changed. Waits until each content script has passed the change to
+   * its page.
    */
   function publish(): Promise<void> {
+    // Not behind earlier deliveries: a slow tab can hold them for seconds,
+    // and a change that is undone meanwhile, such as hiding an account and
+    // showing it again, would leave nothing stale to see. The retirement
+    // joins the store's write queue now, ahead of the write that undoes it.
+    const retired = endStale().catch((error: unknown) =>
+      console.error("Could not retire old approvals", error),
+    );
     return inOrder(async () => {
-      try {
-        await endStale();
-      } catch (error) {
-        // Submission checks the scope again, so a stale approval stays unusable.
-        console.error("Could not retire old approvals", error);
-      }
+      await retired;
       const known = documents.get();
       if (known.length === 0) return;
       let hash: string;
