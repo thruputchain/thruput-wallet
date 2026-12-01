@@ -289,8 +289,10 @@ describe("sends", () => {
       }),
     );
     await expect(sends.confirm(prepared.id)).rejects.toThrow("refused");
+    // No receipt shows a failed execution, so the outcome is unknown.
     expect(transactions.list("futurenet")[0]).toMatchObject({
-      state: "failed",
+      state: "unknown",
+      note: expect.stringContaining("refused"),
     });
   });
 
