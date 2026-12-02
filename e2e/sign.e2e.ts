@@ -3,6 +3,7 @@ import {
   hashFromBase58,
   hashSignedTransaction,
   toBase58,
+  toHex0x,
 } from "@thruputchain/client";
 import { parseSignedTransactionHex } from "@thruputchain/client/provider";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -17,6 +18,7 @@ import {
   waitForText,
   type WalletSetup,
 } from "./harness";
+import { nativePermit } from "./permit";
 
 const BROWSER = process.env.E2E_BROWSER ?? "chromium";
 const SIGN_TITLE = "Sign for 127.0.0.1";
@@ -205,6 +207,9 @@ describe(`sign and submit (${BROWSER})`, () => {
     const text = await approval.bodyText();
     expect(text).toContain("grants authority in your account's name");
     expect(text).toContain("For contract · Native token");
+    // The grant's data: the permit that the dapp asks the wallet to mint.
+    const { payload } = nativePermit(setup.account.address, 1n);
+    expect(text).toContain(toHex0x(payload));
     expect(text).toContain("Gets Grant 1");
     await decide(approval, "Sign");
     const hash = await executed();

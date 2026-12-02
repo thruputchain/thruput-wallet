@@ -4,11 +4,8 @@ import {
   gasAmount,
   isThruputError,
   localnet,
-  buildNamedCodecs,
-  ContractTypeKind,
   parseUnits,
   prepareContractDeployment,
-  resolveCodec,
   rv32Contract,
   signedToken,
   toBase58,
@@ -20,8 +17,6 @@ import {
   DefaultWallet,
   ERC20,
   ERC20Permit,
-  ERC20PermitSpec,
-  thruput_erc20_permit_if,
 } from "@thruputchain/client/contracts";
 import {
   MAX_DEFAULT_WALLET_CALLS,
@@ -31,11 +26,9 @@ import {
 } from "@thruputchain/client/provider";
 import type { PendingWalletTransaction } from "@thruputchain/client/wallet";
 import {
-  authTokenPayload,
   codec,
   NATIVE_TOKEN_ADDRESS,
   serialize,
-  serializeCxs,
   type AuthTokenNode,
 } from "@thruputchain/protocol";
 import {
@@ -49,6 +42,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
+import { nativePermit } from "../permit";
 
 /** Gas for one native transfer. */
 const TRANSFER_GAS = gasAmount(500_000n);
@@ -80,35 +74,6 @@ function walletCall(
     gas_limit: invocation.gas_limit,
     calldata: invocation.calldata,
     tokens,
-  };
-}
-
-/**
- * A grant that lets the account spend `amount` of its own native tokens with
- * `transferFromSigned`. The payload is the spec's `PermitGrant`, encoded as
- * the token contract reads it.
- */
-function nativePermit(address: string, amount: bigint): AuthTokenNode {
-  const method = ERC20PermitSpec.interfaces
-    .flatMap((iface) => iface.methods)
-    .find((entry) => entry.name === "transfer_from_signed");
-  const grant = method?.args.find((arg) => arg.name === "grant")?.ty;
-  if (grant?.v !== ContractTypeKind.SignedToken)
-    throw new Error("ERC20Permit has no grant argument");
-  const payloadType = grant.signed_token_preimage.preimage_type;
-  if (!payloadType) throw new Error("The grant has no payload type");
-  const grantPayload: thruput_erc20_permit_if.v0_1.PermitGrant = {
-    spender: addressFromBase58(address),
-    amount,
-  };
-  const payload = serializeCxs(
-    grantPayload,
-    resolveCodec(payloadType, buildNamedCodecs(ERC20PermitSpec.type_defs)),
-  );
-  return {
-    consumer_address: NATIVE_TOKEN_ADDRESS,
-    payload: authTokenPayload(payload),
-    child_nodes: [],
   };
 }
 
