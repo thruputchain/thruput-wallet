@@ -69,7 +69,12 @@ export default defineContentScript({
 
     const provider: WalletProvider = Object.freeze({
       info: PROVIDER_INFO,
-      supportedMethods: Object.freeze(["getCapabilities"]),
+      // "tokenAuthorization": the preview shows every grant and forwarded
+      // token, and the wallet refuses what it cannot show (assertReviewable).
+      supportedMethods: Object.freeze([
+        "getCapabilities",
+        "tokenAuthorization",
+      ]),
       request(request: ProviderRequest): Promise<unknown> {
         if (pending.size >= MAX_PENDING_REQUESTS)
           return Promise.reject(
