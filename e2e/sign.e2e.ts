@@ -120,9 +120,13 @@ describe(`sign and submit (${BROWSER})`, () => {
     await waitForText(dapp, "result", `submitted ${hash}`);
   });
 
-  it("advertises its batch limit", async () => {
+  it("advertises its batch limit and that it shows grants", async () => {
     await dapp.click("Check capabilities");
     await waitForText(dapp, "result", "maxCalls 16");
+    expect((await dapp.text("methods")).split(",")).toEqual([
+      "getCapabilities",
+      "tokenAuthorization",
+    ]);
   });
 
   it("executes with useExecute, and the dapp observes the receipt", async () => {
@@ -196,13 +200,22 @@ describe(`sign and submit (${BROWSER})`, () => {
     );
   });
 
-  it("warns about a wallet call that grants authority", async () => {
-    const approval = await requestSignature("Sign grant");
+  it("shows a grant, and the transaction that spends it succeeds", async () => {
+    const approval = await requestSignature("Execute grant");
     const text = await approval.bodyText();
     expect(text).toContain("grants authority in your account's name");
-    expect(text).toContain("Grant 1");
-    expect(text).toContain("0x010203");
+    expect(text).toContain("For contract · Native token");
     expect(text).toContain("Gets Grant 1");
+    await decide(approval, "Sign");
+    const hash = await executed();
+    expect(await dapp.text("pending")).toBe(hash);
+    await waitForText(dapp, "receipt", "succeeded");
+    await waitForOutcome(hash);
+  });
+
+  it("shows a token that an earlier call returns", async () => {
+    const approval = await requestSignature("Sign returned token");
+    expect(await approval.bodyText()).toContain("Gets Token 1 from call 1");
     await decide(approval, "Sign");
     await waitForText(dapp, "result", "signed");
   });

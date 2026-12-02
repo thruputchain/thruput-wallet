@@ -4,15 +4,25 @@ import {
   gasAmount,
   isThruputError,
   localnet,
+  buildNamedCodecs,
+  ContractTypeKind,
   parseUnits,
   prepareContractDeployment,
+  resolveCodec,
   rv32Contract,
+  signedToken,
   toBase58,
   walletGasLimit,
   type Invocation,
   type TransactionReceipt,
 } from "@thruputchain/client";
-import { DefaultWallet, ERC20 } from "@thruputchain/client/contracts";
+import {
+  DefaultWallet,
+  ERC20,
+  ERC20Permit,
+  ERC20PermitSpec,
+  thruput_erc20_permit_if,
+} from "@thruputchain/client/contracts";
 import {
   MAX_DEFAULT_WALLET_CALLS,
   parseSubmitTransactionResult,
@@ -24,7 +34,9 @@ import {
   authTokenPayload,
   codec,
   NATIVE_TOKEN_ADDRESS,
-  XdrWriter,
+  serialize,
+  serializeCxs,
+  type AuthTokenNode,
 } from "@thruputchain/protocol";
 import {
   useBalance,
@@ -54,17 +66,49 @@ function selfTransfer(address: string) {
   });
 }
 
+/** A call inside a `DefaultWallet.execute` root. */
+type WalletCall = DefaultWallet.v0_1.ExecuteArgs["calls"][number];
+
 /** A call inside a `DefaultWallet.execute` root, with the tokens it gets. */
 function walletCall(
   invocation: Invocation,
-  tokens: { case: "Minted"; value: [bigint] }[] = [],
-) {
+  tokens: WalletCall["tokens"] = [],
+): WalletCall {
   return {
     target: invocation.invoked_address,
     entrypoint: invocation.entrypoint,
     gas_limit: invocation.gas_limit,
     calldata: invocation.calldata,
     tokens,
+  };
+}
+
+/**
+ * A grant that lets the account spend `amount` of its own native tokens with
+ * `transferFromSigned`. The payload is the spec's `PermitGrant`, encoded as
+ * the token contract reads it.
+ */
+function nativePermit(address: string, amount: bigint): AuthTokenNode {
+  const method = ERC20PermitSpec.interfaces
+    .flatMap((iface) => iface.methods)
+    .find((entry) => entry.name === "transfer_from_signed");
+  const grant = method?.args.find((arg) => arg.name === "grant")?.ty;
+  if (grant?.v !== ContractTypeKind.SignedToken)
+    throw new Error("ERC20Permit has no grant argument");
+  const payloadType = grant.signed_token_preimage.preimage_type;
+  if (!payloadType) throw new Error("The grant has no payload type");
+  const grantPayload: thruput_erc20_permit_if.v0_1.PermitGrant = {
+    spender: addressFromBase58(address),
+    amount,
+  };
+  const payload = serializeCxs(
+    grantPayload,
+    resolveCodec(payloadType, buildNamedCodecs(ERC20PermitSpec.type_defs)),
+  );
+  return {
+    consumer_address: NATIVE_TOKEN_ADDRESS,
+    payload: authTokenPayload(payload),
+    child_nodes: [],
   };
 }
 
@@ -166,36 +210,74 @@ function App() {
     });
 
   /**
-   * Sign a wallet call that mints one auth token for the native token
-   * contract. The wallet must warn about it. The test never submits it.
-   * The SDK builds no root that mints, so this one uses the generated
-   * DefaultWallet binding.
+   * Sign a `DefaultWallet.execute` root that the dapp builds with the
+   * generated binding, from one prepared transfer's defaults.
    */
-  const signGrant = () =>
+  async function signExecute(mints: AuthTokenNode[], calls: WalletCall[]) {
+    const { walletClient, address } = connected();
+    const prepared = await walletClient.prepareExecution({
+      invocation: selfTransfer(address).invocation,
+      gasLimit: gasAmount(2_000_000n),
+    });
+    return walletClient.signTransaction({
+      ...prepared,
+      invocation: DefaultWallet.v0_1.execute.invocation(
+        addressFromBase58(address),
+        prepared.invocation.gas_limit,
+        {
+          mints: mints.map((node) => serialize(node, codec.AuthTokenNode)),
+          calls,
+        },
+      ),
+    });
+  }
+
+  /**
+   * Spend one base unit of the account's native tokens with a permit grant
+   * that the wallet mints. The wallet must show the grant, and the
+   * transaction must succeed on chain.
+   */
+  const executeGrant = () =>
     run(async () => {
       const { walletClient, address } = connected();
+      const spend = ERC20Permit.v0_1.transferFromSigned.invocation(
+        NATIVE_TOKEN_ADDRESS,
+        TRANSFER_GAS,
+        {
+          grant: signedToken(),
+          receiver: addressFromBase58(address),
+          amount: 1n,
+        },
+      );
+      const signed = await signExecute(
+        [nativePermit(address, 1n)],
+        [walletCall(spend, [{ case: "Minted", value: [0n] }])],
+      );
+      // Observe the receipt. Unlike onSigned, this test flow does not save
+      // the signed evidence first; an app must (see savePending).
+      setPending(signed.hash);
+      const { hash } = await walletClient.submitTransaction(signed);
+      return `executed ${hash}`;
+    });
+
+  /**
+   * Sign a batch whose second call gets the token that the first call
+   * returns. The wallet must show the reference. A transfer returns no
+   * token, so the test never submits it.
+   */
+  const signReturnedToken = () =>
+    run(async () => {
+      const { address } = connected();
       const transfer = selfTransfer(address).invocation;
-      const prepared = await walletClient.prepareExecution({
-        invocation: transfer,
-        gasLimit: gasAmount(1_000_000n),
-      });
-      const grant = new XdrWriter();
-      codec.AuthTokenNode.encode(grant, {
-        consumer_address: NATIVE_TOKEN_ADDRESS,
-        payload: authTokenPayload(new Uint8Array([1, 2, 3])),
-        child_nodes: [],
-      });
-      await walletClient.signTransaction({
-        ...prepared,
-        invocation: DefaultWallet.v0_1.execute.invocation(
-          addressFromBase58(address),
-          prepared.invocation.gas_limit,
-          {
-            mints: [grant.finish()],
-            calls: [walletCall(transfer, [{ case: "Minted", value: [0n] }])],
-          },
-        ),
-      });
+      await signExecute(
+        [],
+        [
+          walletCall(transfer),
+          walletCall(transfer, [
+            { case: "Returned", value: { call: 0n, index: 0n } },
+          ]),
+        ],
+      );
       return "signed";
     });
 
@@ -317,6 +399,9 @@ function App() {
       <p data-testid="providers">
         {wallet.providers.map((provider) => provider.info.id).join(",")}
       </p>
+      <p data-testid="methods">
+        {wallet.provider?.supportedMethods?.join(",") ?? ""}
+      </p>
       <p data-testid="status">{wallet.status}</p>
       <p data-testid="address">{wallet.address ?? ""}</p>
       <p data-testid="balance">{balance.data?.rawBalance.toString() ?? ""}</p>
@@ -346,8 +431,11 @@ function App() {
       <button type="button" onClick={submit}>
         Submit
       </button>
-      <button type="button" onClick={signGrant}>
-        Sign grant
+      <button type="button" onClick={executeGrant}>
+        Execute grant
+      </button>
+      <button type="button" onClick={signReturnedToken}>
+        Sign returned token
       </button>
       <button type="button" onClick={checkCapabilities}>
         Check capabilities
