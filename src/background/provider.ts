@@ -451,6 +451,7 @@ export function createProvider({
           account: scope.account,
           networkHash: scope.networkHash,
           atomicBatch: { maxCalls: MAX_DEFAULT_WALLET_CALLS },
+          tokenAuthorization: true,
         };
         return capabilities;
       }

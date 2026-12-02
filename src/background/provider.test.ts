@@ -436,6 +436,7 @@ describe("provider", () => {
       account: first!.address,
       networkHash: HASH,
       atomicBatch: { maxCalls: 16 },
+      tokenAuthorization: true,
     });
     const notConnected = await page.request({
       method: "getCapabilities",

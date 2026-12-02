@@ -120,9 +120,9 @@ describe(`sign and submit (${BROWSER})`, () => {
     await waitForText(dapp, "result", `submitted ${hash}`);
   });
 
-  it("advertises its batch limit", async () => {
+  it("advertises its batch limit and token authorization support", async () => {
     await dapp.click("Check capabilities");
-    await waitForText(dapp, "result", "maxCalls 16");
+    await waitForText(dapp, "result", "maxCalls 16, token authorization true");
   });
 
   it("executes with useExecute, and the dapp observes the receipt", async () => {
@@ -205,6 +205,19 @@ describe(`sign and submit (${BROWSER})`, () => {
     expect(text).toContain("Gets Grant 1");
     await decide(approval, "Sign");
     await waitForText(dapp, "result", "signed");
+  });
+
+  it("approves and commits a typed call that consumes a grant", async () => {
+    const approval = await requestSignature("Execute grant");
+    const text = await approval.bodyText();
+    expect(text).toContain("ERC20Permit.transfer_from_signed");
+    expect(text).toContain("grants authority in your account's name");
+    expect(text).toContain("Gets Grant 1");
+    await decide(approval, "Sign");
+    const hash = await executed();
+    expect(await dapp.text("pending")).toBe(hash);
+    await waitForText(dapp, "receipt", "succeeded");
+    await waitForOutcome(hash);
   });
 
   it("ends the request when the page navigates", async () => {

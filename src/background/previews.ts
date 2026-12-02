@@ -28,6 +28,7 @@ import {
 import {
   DefaultWallet,
   ERC20Metadata,
+  ERC20PermitSpec,
   ERC20Spec,
 } from "@thruputchain/client/contracts";
 import { MAX_DEFAULT_WALLET_CALLS } from "@thruputchain/client/provider";
@@ -75,7 +76,7 @@ const selectorKey = (entrypoint: Iterable<number>) => [...entrypoint].join(",");
  * standard interface gets token formatting.
  */
 const AMOUNT_ARGUMENTS = new Map<string, Set<string>>();
-for (const entry of ERC20Spec.interfaces.filter((i) => i.name === "ERC20"))
+for (const entry of [...ERC20Spec.interfaces, ...ERC20PermitSpec.interfaces])
   for (const method of entry.methods) {
     const amounts = method.args
       .map((arg) => arg.name)
@@ -133,6 +134,7 @@ function known(
 }
 
 const NATIVE_TOKEN_CONTRACT = known("builtin", ERC20Spec);
+const NATIVE_TOKEN_PERMIT = known("builtin", ERC20PermitSpec);
 
 /** The preview of a transaction that the wallet cannot read at all. */
 const UNREADABLE: TransactionPreview = {
@@ -326,7 +328,12 @@ export function createPreviews({
       call: Invocation,
       context: "root" | "nested",
     ): Promise<CallPreview> => {
-      const contract = await read(call.invoked_address, context);
+      const key = selectorKey(call.entrypoint);
+      const contract =
+        toBase58(call.invoked_address) === NATIVE_TOKEN &&
+        NATIVE_TOKEN_PERMIT.parameters.has(key)
+          ? NATIVE_TOKEN_PERMIT
+          : await read(call.invoked_address, context);
       const view: CallPreview = {
         contract: toBase58(call.invoked_address),
         contractName: label(call.invoked_address) ?? null,
@@ -343,7 +350,6 @@ export function createPreviews({
       } catch {
         // Calldata that does not match the spec shows as raw data.
       }
-      const key = selectorKey(call.entrypoint);
       const parameters = contract.parameters.get(key);
       if (!decoded || !parameters) {
         view.raw = {

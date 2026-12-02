@@ -4,6 +4,7 @@ import {
   gasAmount,
   isThruputError,
   localnet,
+  mintToken,
   parseUnits,
   prepareContractDeployment,
   rv32Contract,
@@ -12,7 +13,11 @@ import {
   type Invocation,
   type TransactionReceipt,
 } from "@thruputchain/client";
-import { DefaultWallet, ERC20 } from "@thruputchain/client/contracts";
+import {
+  DefaultWallet,
+  ERC20,
+  ERC20Permit,
+} from "@thruputchain/client/contracts";
 import {
   MAX_DEFAULT_WALLET_CALLS,
   parseSubmitTransactionResult,
@@ -223,8 +228,35 @@ function App() {
 
   const checkCapabilities = () =>
     run(async () => {
-      const { atomicBatch } = await connected().walletClient.getCapabilities();
-      return `maxCalls ${atomicBatch?.maxCalls ?? "none"}`;
+      const { atomicBatch, tokenAuthorization } =
+        await connected().walletClient.getCapabilities();
+      return `maxCalls ${atomicBatch?.maxCalls ?? "none"}, token authorization ${tokenAuthorization}`;
+    });
+
+  const executeGrant = () =>
+    run(async () => {
+      const { walletClient, address } = connected();
+      const account = addressFromBase58(address);
+      const call = ERC20Permit.v0_1.transferFromSigned.call({
+        address: NATIVE_TOKEN_ADDRESS,
+        gasLimit: TRANSFER_GAS,
+        args: {
+          grant: mintToken(NATIVE_TOKEN_ADDRESS, {
+            spender: account,
+            amount: 10n,
+          }),
+          receiver: account,
+          amount: 1n,
+        },
+      });
+      const { transactionHash } = await walletClient.executeCallsAndWait(
+        {
+          calls: [call],
+          gasLimit: walletGasLimit([call.invocation], WALLET_OVERHEAD),
+        },
+        { onSigned },
+      );
+      return `executed ${toBase58(transactionHash)}`;
     });
 
   /** One transfer with `useExecute`: sign, save, submit and wait. */
@@ -354,6 +386,9 @@ function App() {
       </button>
       <button type="button" onClick={executeTransfer}>
         Execute transfer
+      </button>
+      <button type="button" onClick={executeGrant}>
+        Execute grant
       </button>
       <button type="button" onClick={executeCalls}>
         Execute calls
