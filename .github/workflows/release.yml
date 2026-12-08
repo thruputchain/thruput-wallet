@@ -16,8 +16,9 @@ concurrency:
 jobs:
   # Check, build and sign. This job holds the AMO credentials and can only
   # read the repository. The credentials are secrets of the release
-  # environment, which only v* tags may use: a workflow on another branch
-  # cannot read them.
+  # environment. A tag runs the workflow of the commit it names, so this
+  # workflow's checks guard only against mistakes. The repository settings
+  # protect the credentials: see "Release" in the README.
   package:
     runs-on: ubuntu-latest
     environment: release
@@ -37,6 +38,12 @@ jobs:
         name: Check the tag
         run: |
           version=$(node -p 'require("./package.json").version')
+          # Mozilla signs each version once, and the manifest drops a
+          # suffix such as -rc.1: a pre-release would use up the version.
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Release only a plain version such as 1.2.3, not $version."
+            exit 1
+          fi
           if [ "$GITHUB_REF_NAME" != "v$version" ]; then
             echo "::error::The tag $GITHUB_REF_NAME does not match version $version in package.json."
             exit 1
@@ -150,12 +157,8 @@ jobs:
           $(cat release/SHA256SUMS.txt)
           \`\`\`
           EOF
-          # A version such as 0.2.0-rc.1 is a pre-release.
-          prerelease=()
-          if [[ "$VERSION" == *-* ]]; then prerelease=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" release/* \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
-            "${prerelease[@]}" \
             --title "Thruput Wallet $VERSION" \
             --notes-file notes.md

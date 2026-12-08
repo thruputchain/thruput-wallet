@@ -36,6 +36,8 @@ export default defineConfig({
       ".output/**",
       ".env*",
       "web-ext-artifacts/**",
+      // The built test dapp, which the e2e tests make.
+      "e2e/dapp/dist/**",
     ],
   },
   // Firefox defaults to MV2 in WXT. Build MV3 for both browsers.
