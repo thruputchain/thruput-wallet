@@ -28,6 +28,8 @@ export default defineConfig({
   zip: {
     dotSources: true,
     excludeSources: [
+      // In a git worktree, .git is a file.
+      ".git",
       ".git/**",
       ".github/**",
       ".wxt/**",

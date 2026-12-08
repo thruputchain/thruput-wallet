@@ -8,8 +8,8 @@ A browser wallet for [Thruput](https://www.thruput.network/), for Chrome and Fir
 
 Download the latest release from the [releases page](https://github.com/thruputchain/thruput-wallet/releases).
 
-- **Firefox:** open `thruput-wallet-<version>-firefox.xpi` in Firefox. Mozilla signed it.
-- **Chrome:** extract `thruput-wallet-<version>-chrome.zip`, then load the folder as in [Load the extension](#load-the-extension). Chrome does not update an extension that you load this way.
+- **Firefox:** download `thruput-wallet-<version>-firefox.xpi`, open it from your downloads, and click **Add**. Mozilla signed it. To upgrade, install the next release the same way. Your wallet stays.
+- **Chrome:** extract `thruput-wallet-<version>-chrome.zip` to a folder that you keep, then load it as in [Load the extension](#load-the-extension). To upgrade, replace the files in the same folder with the next release, then click **Reload** on the extension. Do not remove the extension or load another folder: Chrome would treat it as a new extension, with an empty wallet. Keep your recovery phrase.
 
 Each release lists the SHA-256 checksum of each file.
 
@@ -77,9 +77,11 @@ The extension icons in `public/icon/` are placeholders, made from `assets/icon.s
 
 The [release workflow](.github/workflows/release.yml) checks that the tag matches `package.json` and is on `main`, runs the checks, and builds both browsers. Mozilla signs the Firefox add-on as unlisted, with the sources zip. The workflow then publishes a GitHub release with the Chrome zip, the signed Firefox `.xpi`, the sources zip and their checksums.
 
-The workflow needs the `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` repository secrets: API credentials from the [Firefox Add-ons Developer Hub](https://addons.mozilla.org/developers/addon/api/key/).
+CI must have passed on the tagged commit. The release does not run the end-to-end tests again.
 
-Mozilla signs each version once. If the `publish` job fails after signing, re-run only that job. If the `package` job fails after signing, release a new version.
+The signing job runs in the `release` environment. Its secrets `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` are API credentials from the [Firefox Add-ons Developer Hub](https://addons.mozilla.org/developers/addon/api/key/), for an account that has accepted Mozilla's developer agreement. Only `v*` tags may use the environment, so a workflow on another branch cannot read the secrets.
+
+Mozilla signs each version once. If the `publish` job fails, re-run only that job. If the `package` job fails after Mozilla signed the add-on, download the signed file from the Developer Hub, or release a new version.
 
 The sources zip rebuilds the same extension: `npm ci`, then `npm run build:firefox`.
 
