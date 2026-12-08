@@ -5,6 +5,7 @@ import {
   toBase58,
   type CoreThruputClient,
 } from "@thruputchain/client";
+import { ERC20 } from "@thruputchain/client/contracts";
 import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeBrowser } from "wxt/testing/fake-browser";
@@ -23,6 +24,15 @@ const TOKEN = "8SWGT4cBqcADCAbjYfV1GLP6EyMEYhevqHax1pyjE1e8";
 const ACCOUNT = "BHfqrDnWrT259PjciruPMzWQuHRS8c5ebK34PqpAtLig";
 
 const ok = (value: unknown) => ({ kind: "return", value });
+/** The error that the SDK's decoder throws for a balance it cannot read. */
+function undecodable(): unknown {
+  try {
+    ERC20.v0_1.getBalanceOf.decodeReturn(new Uint8Array([1, 2, 3]));
+  } catch (error) {
+    return error;
+  }
+  throw new Error("The decoder read malformed bytes");
+}
 
 let selected: { id: string; networkHash: string | null };
 const client = { getBalance: vi.fn() };
@@ -196,7 +206,7 @@ describe("tokens", () => {
         { calls }: { calls: { request: { address: Uint8Array } }[] },
       ) => {
         if (calls.some((call) => toBase58(call.request.address) === OTHER))
-          throw new Error("malformed return data");
+          throw undecodable();
         return { stateBlockHeight: 1n, results: calls.map(() => ok(5n)) };
       },
     );
