@@ -4,6 +4,15 @@ A browser wallet for [Thruput](https://www.thruput.network/), for Chrome and Fir
 
 > **Beta.** The wallet supports Futurenet and local nodes. Futurenet tokens have no value. Do not use a recovery phrase that holds real funds.
 
+## Install
+
+Download the latest release from the [releases page](https://github.com/thruputchain/thruput-wallet/releases).
+
+- **Firefox:** open `thruput-wallet-<version>-firefox.xpi` in Firefox. Mozilla signed it.
+- **Chrome:** extract `thruput-wallet-<version>-chrome.zip`, then load the folder as in [Load the extension](#load-the-extension). Chrome does not update an extension that you load this way.
+
+Each release lists the SHA-256 checksum of each file.
+
 ## Requirements
 
 - Node.js 24 (see `.nvmrc`). Node.js 22.13 or later also works.
@@ -55,6 +64,24 @@ npm run dev:firefox     # Firefox
 The end-to-end tests start their own local node. They need the `thruput` CLI on `PATH`; [AGENTS.md](AGENTS.md#end-to-end-tests) gives the version and the details.
 
 The extension icons in `public/icon/` are placeholders, made from `assets/icon.svg`.
+
+## Release
+
+1. Set `version` in `package.json` (the manifest takes it from there), and merge to `main`.
+2. Tag that commit on `main`, and push the tag:
+
+   ```sh
+   git tag v0.1.0
+   git push origin v0.1.0
+   ```
+
+The [release workflow](.github/workflows/release.yml) checks that the tag matches `package.json` and is on `main`, runs the checks, and builds both browsers. Mozilla signs the Firefox add-on as unlisted, with the sources zip. The workflow then publishes a GitHub release with the Chrome zip, the signed Firefox `.xpi`, the sources zip and their checksums.
+
+The workflow needs the `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` repository secrets: API credentials from the [Firefox Add-ons Developer Hub](https://addons.mozilla.org/developers/addon/api/key/).
+
+Mozilla signs each version once. If the `publish` job fails after signing, re-run only that job. If the `package` job fails after signing, release a new version.
+
+The sources zip rebuilds the same extension: `npm ci`, then `npm run build:firefox`.
 
 ## License
 

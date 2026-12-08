@@ -19,6 +19,7 @@
 - Before a pull request, run `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build` and `npm run build:firefox`.
 - `npm run lint:firefox` runs `web-ext lint` on the Firefox build. Run `npm run build:firefox` first. The warnings about `data_collection_permissions` and React's `innerHTML` are expected.
 - CI runs the same checks and uploads both builds as artifacts.
+- Releases: push a tag `vX.Y.Z` on a commit on `main` that matches `package.json`'s version. `.github/workflows/release.yml` checks, builds, has Mozilla sign the Firefox add-on (unlisted, with the sources zip), and publishes a GitHub release. The README's Release section has the steps. Keep the sources zip able to rebuild the same extension: `wxt.config.ts` `zip` decides what it holds.
 
 ## Architecture
 

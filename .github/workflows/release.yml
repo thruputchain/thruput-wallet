@@ -1,0 +1,137 @@
+name: Release
+
+# Push a tag such as v0.1.0 on a commit on main. The tag must match the
+# version in package.json.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Check, build and sign. This job holds the AMO credentials and can only
+  # read the repository.
+  package:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The whole history, to check that the tag is on main.
+          fetch-depth: 0
+      - id: version
+        name: Check the tag
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not match version $version in package.json."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The tag $GITHUB_REF_NAME is not on main. Release only commits that CI tested on main."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # Before the build, so that a release without credentials fails at once.
+      # Release Firefox installs only add-ons that Mozilla signed.
+      - name: Check the AMO credentials
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
+            echo "::error::Set the AMO_JWT_ISSUER and AMO_JWT_SECRET secrets. Release Firefox does not install an unsigned add-on."
+            exit 1
+          fi
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run zip
+      - run: npm run zip:firefox
+      # Unlisted: Mozilla signs the add-on for download, without a store
+      # listing. Mozilla gets the sources zip, because the build is minified.
+      - name: Sign the Firefox add-on
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: >-
+          npx web-ext sign
+          --channel unlisted
+          --source-dir .output/firefox-mv3
+          --upload-source-code ".output/thruput-wallet-$VERSION-sources.zip"
+          --artifacts-dir .output/signed
+          --api-key "$AMO_JWT_ISSUER"
+          --api-secret "$AMO_JWT_SECRET"
+          --approval-timeout 1800000
+      - name: Collect the release files
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir release
+          signed=(.output/signed/*.xpi)
+          if [ "${#signed[@]}" -ne 1 ] || [ ! -f "${signed[0]}" ]; then
+            echo "::error::Expected one signed .xpi, found: ${signed[*]}"
+            exit 1
+          fi
+          cp "${signed[0]}" "release/thruput-wallet-$VERSION-firefox.xpi"
+          cp ".output/thruput-wallet-$VERSION-chrome.zip" release/
+          cp ".output/thruput-wallet-$VERSION-sources.zip" release/
+          (cd release && sha256sum -- * > SHA256SUMS.txt)
+          cat release/SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+
+  # Publish the files that the package job made. Only this job can write to
+  # the repository, and it never sees the AMO credentials.
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release
+          path: release
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          cat > notes.md <<EOF
+          ## Install
+
+          **Firefox:** download \`thruput-wallet-$VERSION-firefox.xpi\` and open it in Firefox, or drag it onto a Firefox window. Mozilla signed it.
+
+          **Chrome:** download \`thruput-wallet-$VERSION-chrome.zip\` and extract it. Open \`chrome://extensions\`, turn on **Developer mode**, click **Load unpacked**, and choose the extracted folder. Chrome does not update an extension that you load this way: install each release again.
+
+          \`thruput-wallet-$VERSION-sources.zip\` holds the source code. \`npm ci\` then \`npm run build\` or \`npm run build:firefox\` builds the same extension.
+
+          ## Checksums (SHA-256)
+
+          \`\`\`text
+          $(cat release/SHA256SUMS.txt)
+          \`\`\`
+          EOF
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "Thruput Wallet $VERSION" \
+            --notes-file notes.md
