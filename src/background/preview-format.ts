@@ -152,76 +152,84 @@ export interface FormatContext {
 }
 
 /**
- * The type arguments of the generic definitions that a value is inside, by
- * parameter name. Each argument keeps the scope it was written in.
+ * Where a value is: inside a generic definition, its type arguments, and the
+ * scope that those arguments were written in. Parameters bind lazily, when a
+ * `TypeParam` asks for one, so a definition with many parameters costs nothing
+ * for each value of it.
  */
-type Scope = ReadonlyMap<string, { type: ContractType; scope: Scope }>;
-const NO_SCOPE: Scope = new Map();
+type Scope = {
+  params: ReadonlyMap<string, number>;
+  args: readonly ContractType[];
+  outer: Scope;
+} | null;
+
+/** Each generic definition's parameters, by name. Built once per definition. */
+const paramIndexes = new WeakMap<
+  ContractTypeDef,
+  ReadonlyMap<string, number>
+>();
+
+function paramIndex(definition: ContractTypeDef): ReadonlyMap<string, number> {
+  let index = paramIndexes.get(definition);
+  if (!index) {
+    const params =
+      definition.v === ContractTypeDefKind.TypeDefStruct
+        ? definition.struct_def.type_params
+        : definition.v === ContractTypeDefKind.TypeDefUnion
+          ? definition.union_def.type_params
+          : [];
+    index = new Map(params.map((param, position) => [param, position]));
+    paramIndexes.set(definition, index);
+  }
+  return index;
+}
+
+/** The scope inside a definition, with the type arguments of `args`. */
+function scopeOf(
+  definition: ContractTypeDef | undefined,
+  args: readonly ContractType[],
+  outer: Scope,
+): Scope {
+  const params = definition ? paramIndex(definition) : undefined;
+  return params && params.size > 0 ? { params, args, outer } : null;
+}
 
 /**
  * A type with its type parameters replaced by their arguments, and the scope
  * to read the result in. Undefined for a parameter with no argument, which a
- * spec that the decoder accepted never has.
+ * spec that the decoder accepted never has. Each step goes out one scope, so
+ * the walk is as long as the nesting, which `MAX_DEPTH` limits.
  */
 function resolve(
   type: ContractType | undefined,
   scope: Scope,
 ): [ContractType | undefined, Scope] {
-  // Each argument was resolved when its scope was made, so one step is enough.
-  if (type?.v !== ContractTypeKind.TypeParam) return [type, scope];
-  const argument = scope.get(type.type_param);
-  return argument ? [argument.type, argument.scope] : [undefined, NO_SCOPE];
-}
-
-/** The scope inside a generic definition: its parameters, bound to `args`. */
-function scopeOf(
-  definition: ContractTypeDef | undefined,
-  args: readonly ContractType[],
-  scope: Scope,
-): Scope {
-  const params =
-    definition?.v === ContractTypeDefKind.TypeDefStruct
-      ? definition.struct_def.type_params
-      : definition?.v === ContractTypeDefKind.TypeDefUnion
-        ? definition.union_def.type_params
-        : [];
-  if (params.length === 0) return NO_SCOPE;
-  return new Map(
-    params.map((param, index) => {
-      const [type, inner] = resolve(args[index], scope);
-      return [
-        param,
-        { type: type ?? { v: ContractTypeKind.Opaque }, scope: inner },
-      ];
-    }),
-  );
-}
-
-/**
- * A type's name, for an auth token's payload: such as `PermitGrant`,
- * `Page<Vote>`, or `PermitGrant or DeleteAllowanceGrant`.
- */
-function typeName(
-  type: ContractType | undefined,
-  scope: Scope,
-  depth = 0,
-): string {
-  const [ty, inner] = resolve(type, scope);
-  if (depth >= MAX_DEPTH) return ELLIPSIS;
-  switch (ty?.v) {
-    case ContractTypeKind.Named: {
-      const name = fieldName(ty.named.name.declared);
-      const args = ty.named.args.map((arg) => typeName(arg, inner, depth + 1));
-      return args.length > 0 ? `${name}<${args.join(", ")}>` : name;
-    }
-    case ContractTypeKind.AnyOf:
-      return ty.any_of
-        .map((member) => typeName(member, inner, depth + 1))
-        .join(" or ");
-    default:
-      return "unknown type";
+  while (type?.v === ContractTypeKind.TypeParam) {
+    const position = scope?.params.get(type.type_param);
+    if (scope === null || position === undefined) return [undefined, null];
+    type = scope.args[position];
+    scope = scope.outer;
   }
+  return [type, scope];
 }
+
+/** The names of the kinds that have no parts. */
+const KIND_NAMES: Partial<Record<ContractTypeKind, string>> = {
+  [ContractTypeKind.Void]: "()",
+  [ContractTypeKind.Bool]: "bool",
+  [ContractTypeKind.U8]: "u8",
+  [ContractTypeKind.U32]: "u32",
+  [ContractTypeKind.I32]: "i32",
+  [ContractTypeKind.U64]: "u64",
+  [ContractTypeKind.I64]: "i64",
+  [ContractTypeKind.U128]: "u128",
+  [ContractTypeKind.I128]: "i128",
+  [ContractTypeKind.U256]: "u256",
+  [ContractTypeKind.I256]: "i256",
+  [ContractTypeKind.String]: "string",
+  [ContractTypeKind.Bytes]: "bytes",
+  [ContractTypeKind.Address]: "address",
+};
 
 /** A decoded value as text. Addresses show with their known names. */
 export function formatValue(
@@ -251,7 +259,8 @@ export function formatValue(
         return;
       }
       // An encoded value shows as the type it encodes. Bytes of a type that
-      // is not known show as hex, below.
+      // is not known show as hex, below. It keeps its depth: the spec's own
+      // nesting, and the decoder, limit how deep encodings go.
       if (ty?.v === ContractTypeKind.Encoded) {
         visit(item, ty.encoded_inner, scope, depth);
         return;
@@ -259,7 +268,9 @@ export function formatValue(
       // A token travels outside the calldata, so the call shows its type.
       // The grants list shows what each call gets.
       if (ty?.v === ContractTypeKind.SignedToken) {
-        emit(`auth token (${typeName(ty.signed_token_payload, scope)})`);
+        emit("auth token (");
+        typeName(ty.signed_token_payload, scope, depth + 1);
+        emit(")");
         return;
       }
       if (item instanceof Uint8Array) {
@@ -364,7 +375,82 @@ export function formatValue(
       }
     };
 
-    visit(value, type, NO_SCOPE, 0);
+    /**
+     * A type's name, such as `PermitGrant`, `Vec<Vote>` or `PermitGrant or
+     * DeleteAllowanceGrant`. It writes through `emit`, so the preview's
+     * budget stops a long one.
+     */
+    function typeName(
+      type: ContractType | undefined,
+      outer: Scope,
+      depth: number,
+    ) {
+      if (depth >= MAX_DEPTH) {
+        emit(ELLIPSIS);
+        limits.cut();
+        return;
+      }
+      const [ty, scope] = resolve(type, outer);
+      const part = (child: ContractType) => typeName(child, scope, depth + 1);
+      const list = (children: readonly ContractType[], separator: string) =>
+        children.forEach((child, index) => {
+          if (index > 0) emit(separator);
+          part(child);
+        });
+      switch (ty?.v) {
+        case ContractTypeKind.Named:
+          emitName(ty.named.name.declared);
+          if (ty.named.args.length > 0) {
+            emit("<");
+            list(ty.named.args, ", ");
+            emit(">");
+          }
+          return;
+        case ContractTypeKind.AnyOf:
+          list(ty.any_of, " or ");
+          return;
+        case ContractTypeKind.Option:
+          emit("Option<");
+          part(ty.option_inner);
+          emit(">");
+          return;
+        case ContractTypeKind.Vector:
+          emit("Vec<");
+          part(ty.vector.element);
+          emit(">");
+          return;
+        case ContractTypeKind.Array:
+          emit("[");
+          part(ty.array.element);
+          emit(`; ${ty.array.len}]`);
+          return;
+        case ContractTypeKind.Tuple:
+          emit("(");
+          list(ty.tuple, ", ");
+          emit(")");
+          return;
+        case ContractTypeKind.Encoded:
+          emit("Encoded<");
+          part(ty.encoded_inner);
+          emit(">");
+          return;
+        case ContractTypeKind.SignedToken:
+          emit("auth token<");
+          part(ty.signed_token_payload);
+          emit(">");
+          return;
+        default:
+          emit((ty && KIND_NAMES[ty.v]) ?? "unknown type");
+      }
+    }
+
+    /** A name from the spec. A cut one could look like another: record it. */
+    function emitName(name: string) {
+      if (name.length > NAME_CHARS) limits.cut();
+      emit(fieldName(name));
+    }
+
+    visit(value, type, null, 0);
   });
 }
 
