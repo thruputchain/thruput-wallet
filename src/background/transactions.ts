@@ -348,8 +348,14 @@ export function createTransactions({
       );
   }
 
-  /** Broadcasts in progress, by transaction hash. */
-  const sending = new Map<string, number>();
+  /**
+   * Broadcasts in progress, by transaction hash: how many run, whether one
+   * of them created the record, and whether any may have sent the bytes.
+   */
+  const sending = new Map<
+    string,
+    { active: number; created: boolean; reached: boolean }
+  >();
 
   const api = {
     /**
@@ -416,7 +422,13 @@ export function createTransactions({
       } catch (error) {
         throw new TransactionNotSaved(error);
       }
-      sending.set(key, (sending.get(key) ?? 0) + 1);
+      const state = sending.get(key) ?? {
+        active: 0,
+        created: false,
+        reached: false,
+      };
+      state.active++;
+      sending.set(key, state);
       try {
         let saved: { hash: string; created: boolean };
         try {
@@ -425,16 +437,8 @@ export function createTransactions({
           throw new TransactionNotSaved(error);
         }
         const { hash, created } = saved;
-        // Only this send's own record may be removed, and only while no
-        // other broadcast of the same bytes runs: an earlier send may have
-        // reached the network, and a later one will send them.
-        const mayRemove = () => created && sending.get(hash) === 1;
-        try {
-          beforeSend();
-        } catch (error) {
-          if (mayRemove()) await api.remove(hash).catch(() => undefined);
-          throw error;
-        }
+        if (created) state.created = true;
+        beforeSend();
         try {
           await sendTransaction(
             client,
@@ -442,10 +446,9 @@ export function createTransactions({
           );
         } catch (error) {
           const outcome = sendOutcome(error);
-          if (
-            outcome === "refused" ||
-            (outcome === "notSubmitted" && mayRemove())
-          )
+          // Only "not submitted" proves that these bytes did not leave.
+          if (outcome !== "notSubmitted") state.reached = true;
+          if (outcome === "refused")
             await api
               .sendFailed(hash, outcome, entry.origin)
               .catch(() => undefined);
@@ -453,11 +456,18 @@ export function createTransactions({
         } finally {
           void track();
         }
+        state.reached = true;
         return hash;
       } finally {
-        const left = (sending.get(key) ?? 1) - 1;
-        if (left > 0) sending.set(key, left);
-        else sending.delete(key);
+        // The last broadcast of these bytes to end decides, from what all of
+        // them did: a record that one of them created goes only if none of
+        // them may have sent the bytes. An earlier record, from before these
+        // broadcasts, always stays.
+        if (--state.active === 0) {
+          sending.delete(key);
+          if (state.created && !state.reached)
+            await api.sendFailed(key, "notSubmitted").catch(() => undefined);
+        }
       }
     },
 

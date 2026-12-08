@@ -108,7 +108,11 @@ export default defineContentScript({
       } catch {
         // Already closed.
       }
-      if (used) connect(true);
+      try {
+        if (used) connect(true);
+      } catch {
+        // The extension was updated or removed. The next request reports it.
+      }
     });
 
     browser.runtime.onMessage.addListener(

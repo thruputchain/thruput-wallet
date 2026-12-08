@@ -6,6 +6,7 @@ import {
   defineCluster,
   defaultWalletAdapter,
   deserializeSignedTransaction,
+  fromHex0x,
   Ed25519Signer,
   gasAmount,
   hashFromBase58,
@@ -36,7 +37,7 @@ import {
   sendOutcome,
   TRANSACTIONS_ALARM,
 } from "./transactions";
-import { nodeRejected } from "./fixtures/sdk-errors";
+import { nodeRejected, notDispatched } from "./fixtures/sdk-errors";
 
 const HASH = "DFizVugYrvktaiKivvCx2P1ApArLuyYmH6vN3HN7FcNT";
 const signer = Ed25519Signer.fromSeed(new Uint8Array(32).fill(3));
@@ -501,6 +502,71 @@ describe("transactions", () => {
     await second;
     expect(node.sent).toHaveLength(1);
     expect(transactions.list("local")).toHaveLength(1);
+  });
+
+  describe("two broadcasts of the same bytes", () => {
+    /** Two broadcasts whose sends wait until the test lets them go. */
+    async function twoBroadcasts(
+      first: { beforeSend?: () => void; send: "ok" | "notSubmitted" },
+      second: { beforeSend?: () => void; send: "ok" | "notSubmitted" },
+    ) {
+      const { transactions } = await start();
+      const bytes = await signed();
+      const hash = hashSignedTransaction(
+        deserializeSignedTransaction(fromHex0x(bytes)),
+      );
+      const gates: (() => void)[] = [];
+      const plans = [first.send, second.send];
+      const send = node.client.sendTransaction;
+      let calls = 0;
+      node.client.sendTransaction = async (request) => {
+        const plan = plans[calls++]!;
+        await new Promise<void>((resolve) => gates.push(resolve));
+        if (plan === "notSubmitted") throw notDispatched(hash);
+        return send(request);
+      };
+      const client = node.client as unknown as CoreThruputClient;
+      const run = (beforeSend?: () => void) =>
+        transactions.broadcast(client, entry(bytes), beforeSend).then(
+          () => "sent",
+          () => "failed",
+        );
+      return {
+        transactions,
+        gates,
+        a: run(first.beforeSend),
+        b: run(second.beforeSend),
+      };
+    }
+
+    it("keeps the record when one send reached the network and the other did not", async () => {
+      const { transactions, gates, a, b } = await twoBroadcasts(
+        { send: "notSubmitted" },
+        { send: "ok" },
+      );
+      await vi.waitFor(() => expect(gates).toHaveLength(2));
+      gates[1]!(); // The second one sends first.
+      expect(await b).toBe("sent");
+      gates[0]!();
+      expect(await a).toBe("failed");
+      expect(transactions.list("local")).toHaveLength(1);
+    });
+
+    it("forgets the record when neither sent the bytes", async () => {
+      const { transactions, gates, a, b } = await twoBroadcasts(
+        { send: "notSubmitted" },
+        {
+          beforeSend: () => {
+            throw new Error("The page closed");
+          },
+          send: "ok",
+        },
+      );
+      await vi.waitFor(() => expect(gates).toHaveLength(1));
+      gates[0]!();
+      expect([await a, await b]).toEqual(["failed", "failed"]);
+      expect(transactions.list("local")).toEqual([]);
+    });
   });
 
   it("forgets bytes that never left the wallet", async () => {

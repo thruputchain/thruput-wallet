@@ -100,7 +100,8 @@ export function createSession({
       active = next;
       clearFailed = false;
       // Best effort: isUnlocked checks the deadline itself, so the wallet
-      // locks on time without the alarm. Only the lock event would be late.
+      // locks on time without the alarm. Without it, the lock event comes
+      // late, and a failed lock write is retried only on the next activity.
       await browser.alarms
         .create(LOCK_ALARM, { when: next.deadline })
         .catch((error: unknown) =>

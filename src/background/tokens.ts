@@ -1,5 +1,6 @@
 import {
   addressFromBase58,
+  classifyReadError,
   parseAddress,
   toBase58,
   type ContractAddress,
@@ -242,7 +243,8 @@ export function createTokens({ store, networks }: TokensOptions) {
       /**
        * One read for every token. One token that answers with bytes the
        * client cannot decode fails the whole batch, so then each token is
-       * read alone, and only that one shows as unknown.
+       * read alone, and only that one shows as unknown. A network failure
+       * makes no more reads.
        */
       const readBalances = async (
         batch: readonly WalletToken[],
@@ -250,7 +252,11 @@ export function createTokens({ store, networks }: TokensOptions) {
         if (batch.length === 0) return [];
         try {
           return await read(batch);
-        } catch {
+        } catch (error) {
+          // A node that is down or slow fails each read the same way: only
+          // an answer that the client cannot read is worth a read per token.
+          if (classifyReadError(error, { signal }) !== "unknown")
+            return batch.map(() => null);
           return Promise.all(
             batch.map((token) =>
               read([token]).then(

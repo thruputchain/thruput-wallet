@@ -1,6 +1,7 @@
 import {
   addressFromBase58,
   addressToStrkey,
+  ThruputError,
   toBase58,
   type CoreThruputClient,
 } from "@thruputchain/client";
@@ -204,6 +205,21 @@ describe("tokens", () => {
       [TOKEN, "5"],
       [OTHER, null],
     ]);
+  });
+
+  it("makes no read per token when the node is down", async () => {
+    const tokens = await start();
+    await tokens.add(TOKEN);
+    await tokens.add("3zzuGnogcQY5C9QCmGiFSJXU2iX9iaJqLjYGRmSLPvQ5");
+    actions.readViews.mockClear();
+    actions.readViews.mockRejectedValue(
+      new ThruputError("httpRequestFailed", "connection refused", {
+        context: {},
+      } as never),
+    );
+    const { tokens: balances } = await tokens.balances(ACCOUNT);
+    expect(balances.map((token) => token.balance)).toEqual([null, null]);
+    expect(actions.readViews).toHaveBeenCalledOnce();
   });
 
   it("never mixes two networks in one portfolio", async () => {
