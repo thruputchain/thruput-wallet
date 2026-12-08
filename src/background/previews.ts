@@ -64,6 +64,8 @@ import {
 const BALANCE_TIMEOUT_MS = 5_000;
 /** The whole preview, with every network read, must finish in this time. */
 const PREVIEW_TIMEOUT_MS = 5_000;
+/** The longest request type name that an operation's approval shows. */
+const MAX_TYPE_NAME_CHARS = 1_024;
 /** At most this many arguments show for one call. */
 const MAX_ARGUMENTS = 32;
 /** At most this many grant nodes show, over every tree. */
@@ -512,8 +514,24 @@ export function createPreviews({
           signal: AbortSignal.timeout(timeoutMs),
         });
       } catch (error) {
+        // The request names a contract that no spec types, or whose spec
+        // does not verify: it can never succeed, so the site gets -32602.
         if (isThruputError(error, "signedOperationUntyped"))
           throw new WalletError("invalidInput", error.message);
+        if (isThruputError(error, "contractVerificationFailed"))
+          throw new WalletError(
+            "invalidInput",
+            "The verifying contract's spec does not match its code",
+          );
+        // The node answered in a form this client cannot read. Neither the
+        // request nor the connection is at fault.
+        if (isThruputError(error, "rpcValueUnsupported"))
+          throw new WalletError(
+            "internal",
+            "The node's answer is not one this wallet reads",
+          );
+        // Only a failed read is a network failure: 4900 tells the site that
+        // the wallet is gone.
         throw new WalletError(
           "unavailable",
           "Could not read the verifying contract",
@@ -525,10 +543,11 @@ export function createPreviews({
       );
       const named = names(network);
       const label = (address: ContractAddress) => named.get(toBase58(address));
-      // The name has its own budget: a request that fits is not refused
-      // because its type's name is long.
+      // The name has its own, small budget: a request that fits is not
+      // refused because its type's name is long, and the name stays short
+      // enough for a heading. A cut name is refused, like a cut request.
       const limits = createLimits();
-      const nameLimits = createLimits();
+      const nameLimits = createLimits(MAX_TYPE_NAME_CHARS);
       const text = formatValue(described.request, described.type, {
         limits,
         definitions: definitionsOf(described.spec),
