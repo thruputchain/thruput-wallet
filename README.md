@@ -15,7 +15,7 @@ Each release lists the SHA-256 checksum of each file.
 
 ## Requirements
 
-- Node.js 24 (see `.nvmrc`). Node.js 22.13 or later also works.
+- Node.js 24 or later (see `.nvmrc`), or Node.js 22.13 or a later 22.x.
 - npm
 - Chrome 120 or later, or Firefox 128 or later
 
@@ -79,11 +79,15 @@ The [release workflow](.github/workflows/release.yml) checks that the tag matche
 
 CI must have passed on the tagged commit. The release does not run the end-to-end tests again.
 
-The signing job runs in the `release` environment. Its secrets `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` are API credentials from the [Firefox Add-ons Developer Hub](https://addons.mozilla.org/developers/addon/api/key/), for an account that has accepted Mozilla's developer agreement. Only `v*` tags may use the environment, so a workflow on another branch cannot read the secrets.
+The signing job runs in the `release` environment. Its secrets `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` are API credentials from the [Firefox Add-ons Developer Hub](https://addons.mozilla.org/developers/addon/api/key/), for an account that has accepted Mozilla's developer agreement. A tag runs the workflow of the commit it names, so the workflow's own checks, such as the check that the commit is on `main`, guard only against mistakes. The repository settings protect the secrets:
 
-Mozilla signs each version once. If the `publish` job fails, re-run only that job. If the `package` job fails after Mozilla signed the add-on, download the signed file from the Developer Hub, or release a new version.
+- The `release` environment holds the secrets, and its deployment rule lets only `v*` tags use it. Without that rule, a workflow on any branch could read them.
+- A tag ruleset limits who can create `v*` tags.
+- Required reviewers on the environment approve each release, after they check that the tagged commit is on `main`. On a private repository this needs GitHub Enterprise, so add it when the repository is public.
 
-The sources zip rebuilds the same extension: `npm ci`, then `npm run build:firefox`.
+Release only a plain version such as `1.2.3`; the workflow refuses others. Mozilla signs each version once, and the manifest drops a suffix such as `-rc.1`, so a pre-release would use up its version. If the `publish` job fails, re-run only that job. If the `package` job fails after Mozilla signed the add-on, download the signed file from the Developer Hub, or release a new version.
+
+The sources zip rebuilds the same extension: `npm ci`, then `npm run build:firefox`. The release makes it from a clean checkout. A local `npm run zip:firefox` also takes files that git does not track or ignore, so run it on a clean tree.
 
 ## License
 
