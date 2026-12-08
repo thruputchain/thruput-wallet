@@ -27,8 +27,9 @@ export function nativePermit(address: string, amount: bigint): AuthTokenNode {
   const grant = method?.args.find((arg) => arg.name === "grant")?.ty;
   if (grant?.v !== ContractTypeKind.SignedToken)
     throw new Error("ERC20Permit has no grant argument");
-  const payloadType = grant.signed_token_preimage.preimage_type;
-  if (!payloadType) throw new Error("The grant has no payload type");
+  const payloadType = grant.signed_token_payload;
+  if (payloadType.v === ContractTypeKind.Opaque)
+    throw new Error("The grant has no payload type");
   const grantPayload: thruput_erc20_permit_if.v0_1.PermitGrant = {
     spender: addressFromBase58(address),
     amount,

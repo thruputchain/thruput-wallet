@@ -16,18 +16,24 @@ import {
   prepareContractDeployment,
   readContractArtifactSpec,
   rv32Contract,
+  signedToken,
   toBase58,
   type ContractAddress,
   type CoreThruputClient,
   type Invocation,
 } from "@thruputchain/client";
 import type { EffectiveContractSpecResult } from "@thruputchain/client/actions";
-import type { ContractSpec } from "@thruputchain/client/contract";
+import {
+  ContractTypeDefKind,
+  ContractTypeKind,
+  type ContractSpec,
+} from "@thruputchain/client/contract";
 import {
   DefaultWallet,
   DefaultWalletSpec,
   ERC20,
   ERC20Spec,
+  SignedOpSpec,
 } from "@thruputchain/client/contracts";
 import { createTransaction } from "@thruputchain/client/transaction";
 import {
@@ -52,18 +58,28 @@ vi.mock("@thruputchain/client/actions", async (importOriginal) => ({
   ...actions,
 }));
 
-/** A real Voting artifact in format v7, built by CLI 0.48.0 from thruput-examples. */
-const VOTING = rv32Contract(
-  readFileSync(new URL("./fixtures/voting.rv32a", import.meta.url)),
-);
-const votingSpec = (() => {
+/** A real artifact from the fixtures folder. */
+function fixture(file: string) {
+  return rv32Contract(
+    readFileSync(new URL(`./fixtures/${file}`, import.meta.url)),
+  );
+}
+
+/** The contract spec in an artifact. */
+function specOf(contract: ReturnType<typeof rv32Contract>): ContractSpec {
   const result = readContractArtifactSpec(
-    serialize(VOTING, codec.Contract),
-    hashContract(VOTING),
+    serialize(contract, codec.Contract),
+    hashContract(contract),
   );
   if (result.kind !== "spec") throw new Error("The fixture has no spec");
   return result.spec;
-})();
+}
+
+/** Real artifacts, built by CLI 0.49.1 from thruput-examples (SDK 0.67). */
+const VOTING = fixture("voting.rv32a");
+const votingSpec = specOf(VOTING);
+/** A SignedOp wallet: `execute_signed_op(op: Operation<WalletRequest>)`. */
+const permitSpec = specOf(fixture("permit_wallet.rv32a"));
 
 const account = createPubkeyAccount({
   signer: Ed25519Signer.fromSeed(new Uint8Array(32).fill(1)),
@@ -74,6 +90,12 @@ const VOTING_ADDRESS = addressFromBase58(
   "2NKeRPtgf5TKJNkwLvUbQYKYQ89ZFx2NfFTujRDfyKop",
 );
 const TOKEN = addressFromBase58("8SWGT4cBqcADCAbjYfV1GLP6EyMEYhevqHax1pyjE1e8");
+const PERMIT_ADDRESS = addressFromBase58(
+  "9vYzBVZxGrDKWjE2CB3dczgkEeQCqHVDUSfGWU6mBQLa",
+);
+const SIGNED_OP_ADDRESS = addressFromBase58(
+  "6XJbK7D3NpuXbV6nYWoJgAMuG2tSy7YrzfnkGUxPvF4b",
+);
 const UNKNOWN = addressFromBase58(
   "BHfqrDnWrT259PjciruPMzWQuHRS8c5ebK34PqpAtLig",
 );
@@ -96,9 +118,17 @@ beforeEach(() => {
   deployed = new Map([
     [
       toBase58(VOTING_ADDRESS),
-      { kind: "spec", schemaVersion: 1, spec: votingSpec },
+      { kind: "spec", schemaVersion: 2, spec: votingSpec },
     ],
-    [toBase58(TOKEN), { kind: "spec", schemaVersion: 1, spec: ERC20Spec }],
+    [toBase58(TOKEN), { kind: "spec", schemaVersion: 2, spec: ERC20Spec }],
+    [
+      toBase58(PERMIT_ADDRESS),
+      { kind: "spec", schemaVersion: 2, spec: permitSpec },
+    ],
+    [
+      toBase58(SIGNED_OP_ADDRESS),
+      { kind: "spec", schemaVersion: 2, spec: SignedOpSpec },
+    ],
     [toBase58(UNKNOWN), { kind: "absent" }],
   ]);
   actions.getEffectiveContractSpec.mockReset();
@@ -157,20 +187,31 @@ function setup({
 }
 
 /** A Voting call, encoded from the spec as a generated binding would. */
-function votingCall(method: string, args: unknown[]): Invocation {
-  const voting = votingSpec.interfaces[0]!;
+/** A call to a method in a contract's spec. */
+function specCall(
+  spec: ContractSpec,
+  address: ContractAddress,
+  interfaceName: string,
+  method: string,
+  args: unknown[],
+): Invocation {
+  const iface = spec.interfaces.find((entry) => entry.name === interfaceName)!;
   return createInvocation({
-    invoked_address: VOTING_ADDRESS,
-    entrypoint: deriveEntrypointID(voting.name, voting.vers, method),
+    invoked_address: address,
+    entrypoint: deriveEntrypointID(iface.name, iface.vers, method),
     gas_limit: G,
     calldata: encodeCalldata(
-      votingSpec,
-      voting.name,
+      spec,
+      iface.name,
       method,
       args,
-      buildNamedCodecs(votingSpec.type_defs),
+      buildNamedCodecs(spec.type_defs),
     ),
   });
+}
+
+function votingCall(method: string, args: unknown[]): Invocation {
+  return specCall(votingSpec, VOTING_ADDRESS, "Voting", method, args);
 }
 
 /** A DefaultWallet transaction from the test account. */
@@ -252,6 +293,127 @@ describe("previews", () => {
         raw: null,
         computeLimit: "500000",
         tokens: [],
+      },
+    ]);
+  });
+
+  it("decodes a generic type, and the request in its encoded body", async () => {
+    const op = {
+      block_expiry_height: 100n,
+      nonce: 7n,
+      body: {
+        case: "Permit",
+        value: [{ token: TOKEN, spender: ME, amount: 5n }],
+      },
+    };
+    const preview = await setup().describe(
+      transaction([
+        specCall(permitSpec, PERMIT_ADDRESS, "SignedOp", "execute_signed_op", [
+          op,
+          new Uint8Array(64),
+        ]),
+      ]),
+    );
+    expect(preview.calls[0]).toMatchObject({
+      source: "spec",
+      method: "SignedOp.execute_signed_op",
+      arguments: [
+        {
+          name: "op",
+          value: `{ block_expiry_height: 100, nonce: 7, body: Permit({ token: ${shown(TOKEN)}, spender: ${shown(ME)} (Main), amount: 5 }) }`,
+        },
+        { name: "signature", value: `0x${"00".repeat(64)}` },
+      ],
+    });
+    expect(preview.truncated).toBe(false);
+  });
+
+  it("shows an encoded body of a type it does not know as bytes", async () => {
+    const preview = await setup().describe(
+      transaction([
+        specCall(
+          SignedOpSpec,
+          SIGNED_OP_ADDRESS,
+          "SignedOp",
+          "execute_signed_op",
+          [
+            {
+              block_expiry_height: 100n,
+              nonce: 7n,
+              body: new Uint8Array([1, 2, 3]),
+            },
+            new Uint8Array(64),
+          ],
+        ),
+      ]),
+    );
+    expect(preview.calls[0]!.arguments[0]).toEqual({
+      name: "op",
+      value: "{ block_expiry_height: 100, nonce: 7, body: 0x010203 }",
+    });
+  });
+
+  it("names the payload types of an auth token argument", async () => {
+    // No released contract takes one of several grant types yet, so this
+    // adds a method that does to the permit wallet's spec.
+    const named = (declared: string) =>
+      permitSpec.type_defs
+        .map((definition) =>
+          definition.v === ContractTypeDefKind.TypeDefStruct
+            ? definition.struct_def.name
+            : null,
+        )
+        .find((name) => name?.declared === declared)!;
+    const spec: ContractSpec = {
+      ...permitSpec,
+      interfaces: [
+        ...permitSpec.interfaces,
+        // Spec strings are branded; these are plain test values.
+        {
+          name: "Spender",
+          vers: "0.1.0",
+          throws: [],
+          methods: [
+            {
+              name: "spend",
+              args: [
+                {
+                  name: "grant",
+                  ty: {
+                    v: ContractTypeKind.SignedToken,
+                    signed_token_payload: {
+                      v: ContractTypeKind.AnyOf,
+                      any_of: ["PermitGrant", "DeleteAllowanceGrant"].map(
+                        (declared) => ({
+                          v: ContractTypeKind.Named,
+                          named: { name: named(declared), args: [] },
+                        }),
+                      ),
+                    },
+                  },
+                },
+              ],
+              return_type: { v: ContractTypeKind.Void },
+              effect: null,
+            },
+          ],
+        } as unknown as ContractSpec["interfaces"][number],
+      ],
+    };
+    deployed.set(toBase58(PERMIT_ADDRESS), {
+      kind: "spec",
+      schemaVersion: 2,
+      spec,
+    });
+    const preview = await setup().describe(
+      transaction([
+        specCall(spec, PERMIT_ADDRESS, "Spender", "spend", [signedToken()]),
+      ]),
+    );
+    expect(preview.calls[0]!.arguments).toEqual([
+      {
+        name: "grant",
+        value: "auth token (PermitGrant or DeleteAllowanceGrant)",
       },
     ]);
   });
@@ -446,7 +608,7 @@ describe("previews", () => {
               selection: { source: "networkDefault", contract: {} },
               artifactSpec: {
                 kind: "spec",
-                schemaVersion: 1,
+                schemaVersion: 2,
                 spec: votingSpec,
               },
               nativeInterface: null,
@@ -468,7 +630,7 @@ describe("previews", () => {
     expect(first.calls[0]!.source).toBe("none");
     deployed.set(toBase58(VOTING_ADDRESS), {
       kind: "spec",
-      schemaVersion: 1,
+      schemaVersion: 2,
       spec: votingSpec,
     });
     const second = await previews.describe(
@@ -544,7 +706,7 @@ describe("previews", () => {
     };
     deployed.set(toBase58(TOKEN), {
       kind: "spec",
-      schemaVersion: 1,
+      schemaVersion: 2,
       spec: split,
     });
     const preview = await setup().describe(
@@ -582,7 +744,7 @@ describe("previews", () => {
     } as unknown as ContractSpec;
     deployed.set(toBase58(VOTING_ADDRESS), {
       kind: "spec",
-      schemaVersion: 1,
+      schemaVersion: 2,
       spec: wide,
     });
     const call = createInvocation({

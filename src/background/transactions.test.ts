@@ -75,6 +75,12 @@ function fakeNode() {
     statuses: new Map<string, Status>(),
     /** A recent failure that the node reports with a status. */
     recentFailure: undefined as unknown,
+    /** The error of a retry or dropped status. */
+    schedulerError: {
+      code: 7,
+      name: "insufficientNativeTokens",
+      source: "scheduler",
+    } as object,
     receipts: new Map<string, "return" | "abort">(),
     /** Runs while the node answers a status request. */
     onStatus: () => {},
@@ -115,7 +121,7 @@ function fakeNode() {
         if (status === "retry" || status === "dropped")
           return {
             status,
-            error: { code: 7, source: "scheduler" },
+            error: node.schedulerError,
             ...recentFailure,
           };
         if (status === "committed") return { status, blockHeight: node.tip };
@@ -326,6 +332,21 @@ describe("transactions", () => {
     });
   });
 
+  it.each([
+    [{ code: 3, source: "auth" }, "auth error, code 3"],
+    [
+      { code: 5, name: "nonceTooHigh", source: "executor" },
+      "executor error nonceTooHigh, code 5",
+    ],
+  ])("names the error of a dropped transaction: %j", async (error, reason) => {
+    const { transactions } = await start();
+    node.schedulerError = error;
+    const { hash } = await transactions.add(entry(await signed()));
+    node.statuses.set(hash, "dropped");
+    await transactions.track();
+    expect(only(transactions)?.note).toContain(`(${reason})`);
+  });
+
   it("explains a dropped transaction, and sends it again only when the user asks", async () => {
     const { transactions } = await start();
     const { hash } = await transactions.add(entry(await signed()));
@@ -336,7 +357,9 @@ describe("transactions", () => {
     expect(only(transactions)).toMatchObject({
       state: "pending",
       resendable: true,
-      note: expect.stringContaining("scheduler error 7"),
+      note: expect.stringContaining(
+        "scheduler error insufficientNativeTokens, code 7",
+      ),
     });
 
     const assertCurrent = vi.fn();

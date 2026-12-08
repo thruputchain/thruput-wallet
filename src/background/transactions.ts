@@ -3,10 +3,12 @@ import {
   hashFromBase58,
   hashSignedTransaction,
   isThruputError,
+  isUnsupportedRpcValue,
   sendTransaction,
   toBase58,
   type ContractAddress,
   type CoreThruputClient,
+  type RpcSchedulerError,
   type RpcTransactionStatus,
   type TransactionReceipt,
 } from "@thruputchain/client";
@@ -89,8 +91,8 @@ export interface TransactionsOptions {
 }
 
 const NOTES = {
-  dropped: (source: string, code: number) =>
-    `The network dropped this transaction (${source} error ${code}). If the account's free balance does not cover the compute limit, add funds, then send it again.`,
+  dropped: (reason: string) =>
+    `The network dropped this transaction (${reason}). If the account's free balance does not cover the compute limit, add funds, then send it again.`,
   expired: "The transaction expired. The node has no record that it committed.",
   refused: "The network refused this transaction when the wallet sent it.",
   committed:
@@ -230,10 +232,7 @@ export function createTransactions({
       return;
     }
     if (kind === "dropped" && "error" in status) {
-      const note = NOTES.dropped(
-        String(status.error.source),
-        status.error.code,
-      );
+      const note = NOTES.dropped(droppedReason(status.error));
       if (!record.dropped || record.note !== note)
         await patch(record.hash, () => ({ dropped: true, note }));
       return;
@@ -620,6 +619,18 @@ function depositNote(
   )
     return null;
   return `A block left this transaction out: ${showAddress(failure.conflict.address as ContractAddress)} lacks the native tokens for a storage deposit.`;
+}
+
+/**
+ * Why the node dropped a transaction, in words: its source, its name when
+ * the node gives one, and its code. Such as "scheduler error
+ * insufficientNativeTokens, code 7".
+ */
+function droppedReason(error: RpcSchedulerError): string {
+  if (isUnsupportedRpcValue(error)) return "an error this wallet does not know";
+  const name =
+    "name" in error && typeof error.name === "string" ? ` ${error.name}` : "";
+  return `${error.source} error${name}, code ${error.code}`;
 }
 
 /** A receipt's final state. A value this client does not know is `unknown`. */
