@@ -462,8 +462,10 @@ describe("previews", () => {
     });
   });
 
-  it("shows token amounts with the token's symbol and decimals", async () => {
-    const preview = await setup().describe(
+  it("shows a tracked token's amounts with its symbol and decimals", async () => {
+    const preview = await setup({
+      tracked: [{ address: toBase58(TOKEN), symbol: "tUSDC", name: null }],
+    }).describe(
       transaction([
         ERC20.v0_1.adjustAllowance.invocation(TOKEN, G, {
           spender: VOTING_ADDRESS,
@@ -495,10 +497,15 @@ describe("previews", () => {
     });
   });
 
-  it("shows raw amounts when the token has no metadata", async () => {
+  it("shows raw amounts for a token the user does not track, whatever it claims", async () => {
+    // A contract can claim any symbol, such as one that looks like a number
+    // or like the native token. The wallet does not ask it.
     actions.readViews.mockResolvedValue({
       stateBlockHeight: 1n,
-      results: [{ kind: "abort" }, { kind: "abort" }],
+      results: [
+        { kind: "return", value: "000 000 USDC" },
+        { kind: "return", value: 0n },
+      ],
     });
     const preview = await setup().describe(
       transaction([
@@ -509,6 +516,7 @@ describe("previews", () => {
       name: "amount",
       value: "5",
     });
+    expect(actions.readViews).not.toHaveBeenCalled();
   });
 
   it("shows the raw selector and calldata of a call it cannot decode", async () => {
@@ -776,65 +784,19 @@ describe("previews", () => {
   });
 
   it("replaces characters that could change how text reads", async () => {
-    actions.readViews.mockResolvedValue({
-      stateBlockHeight: 1n,
-      results: [
-        { kind: "return", value: "US\u202EDC" },
-        { kind: "return", value: 6n },
-      ],
-    });
     const definition = {
       title: "line\nbreak\u200B",
       description: "",
       questions: [{ title: "Q", options: ["A", "B"] }],
     };
     const preview = await setup().describe(
-      transaction([
-        votingCall("create_poll", [definition]),
-        ERC20.v0_1.transfer.invocation(TOKEN, G, {
-          receiver: ME,
-          amount: 1_000_000n,
-        }),
-      ]),
+      transaction([votingCall("create_poll", [definition])]),
     );
     const text = JSON.stringify(preview);
     expect(text).not.toMatch(/\u202e|\u200b|\\n/i);
     expect(preview.calls[0]!.arguments[0]!.value).toContain(
       '"line\uFFFDbreak\uFFFD"',
     );
-    expect(preview.calls[1]!.arguments[1]!.value).toBe("1 US\uFFFDDC");
-  });
-
-  it("does not let a token pass for the native token", async () => {
-    actions.readViews.mockResolvedValue({
-      stateBlockHeight: 1n,
-      results: [
-        { kind: "return", value: "Native Tokens" },
-        { kind: "return", value: 7n },
-      ],
-    });
-    const preview = await setup().describe(
-      transaction([
-        ERC20.v0_1.transfer.invocation(TOKEN, G, {
-          receiver: ME,
-          amount: 25_000_000n,
-        }),
-      ]),
-    );
-    expect(preview.calls[0]!.arguments[1]!.value).toBe("25000000");
-  });
-
-  it("shows a raw amount when the token read is slow", async () => {
-    actions.readViews.mockImplementation(() => new Promise(() => {}));
-    const preview = await setup({ timeoutMs: 50 }).describe(
-      transaction([
-        ERC20.v0_1.transfer.invocation(TOKEN, G, { receiver: ME, amount: 5n }),
-      ]),
-    );
-    expect(preview.calls[0]).toMatchObject({
-      method: "ERC20.transfer",
-      arguments: [expect.anything(), { name: "amount", value: "5" }],
-    });
   });
 
   it("keeps specs apart per network", async () => {

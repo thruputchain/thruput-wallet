@@ -44,3 +44,15 @@ export function expiresIn(blocks: bigint): string {
     ? `${blockText}, under a minute`
     : `${blockText}, about ${formatCount(String(minutes))} ${minutes === 1 ? "minute" : "minutes"}`;
 }
+
+/** Raw hex longer than this shows collapsed, with its start as a summary. */
+export const COLLAPSE_CHARS = 240;
+
+/**
+ * Whether a preview value shows collapsed: only long raw hex does. Decoded
+ * text always shows whole, so that a long field cannot push the fields after
+ * it out of sight.
+ */
+export function collapses(text: string): boolean {
+  return text.length > COLLAPSE_CHARS && /^0x[0-9a-f]*$/.test(text);
+}
