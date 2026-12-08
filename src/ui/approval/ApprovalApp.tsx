@@ -12,6 +12,7 @@ import {
   useWalletState,
 } from "../wallet";
 import { ConnectRequest } from "./ConnectRequest";
+import { OperationRequest } from "./OperationRequest";
 import { RejectButton, SiteHeader } from "./shared";
 import { SignRequest } from "./SignRequest";
 
@@ -76,9 +77,12 @@ function Approval({ id }: { id: string }) {
         <Unlock allowReset={false} />
       </>
     );
-  return approval.data.kind === "sign" ? (
-    <SignRequest approval={approval.data} />
-  ) : (
-    <ConnectRequest approval={approval.data} />
-  );
+  switch (approval.data.kind) {
+    case "sign":
+      return <SignRequest approval={approval.data} />;
+    case "operation":
+      return <OperationRequest approval={approval.data} />;
+    case "connect":
+      return <ConnectRequest approval={approval.data} />;
+  }
 }

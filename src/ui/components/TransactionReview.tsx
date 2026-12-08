@@ -82,7 +82,7 @@ export function TransactionReview({
   );
 }
 
-function Detail({
+export function Detail({
   label,
   hint,
   children,

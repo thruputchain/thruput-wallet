@@ -1,6 +1,13 @@
+import { readFileSync } from "node:fs";
 import {
+  addressFromBase58,
   blockHeight,
   createPubkeyAccount,
+  defineSignedOperation,
+  hashContract,
+  readContractArtifactSpec,
+  rv32Contract,
+  toBase58,
   defaultWalletAdapter,
   deserializeSignedTransaction,
   Ed25519Signer,
@@ -15,11 +22,13 @@ import {
   type CoreThruputClient,
   type TransactionFacts,
 } from "@thruputchain/client";
+import type { describeSignedOperationRequest } from "@thruputchain/client/actions";
 import fc from "fast-check";
 import { DefaultWalletSpec, ERC20 } from "@thruputchain/client/contracts";
 import {
   parseWalletCapabilities,
   parseWalletSession,
+  verifySignOperationResult,
   verifySignTransactionResult,
   type SignTransactionResult,
 } from "@thruputchain/client/provider";
@@ -30,7 +39,7 @@ import {
   serializeTransaction,
   signTransaction,
 } from "@thruputchain/client/transaction";
-import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
+import { codec, NATIVE_TOKEN_ADDRESS, serialize } from "@thruputchain/protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Browser } from "wxt/browser";
 import { fakeBrowser } from "wxt/testing/fake-browser";
@@ -97,6 +106,60 @@ beforeEach(() => {
 });
 
 /** A fake RPC client: it reports a balance and accepts every transaction. */
+/** A SignedOp wallet's spec, from a real SDK 0.67 build. */
+const permitSpec = (() => {
+  const contract = rv32Contract(
+    readFileSync(new URL("./fixtures/permit_wallet.rv32a", import.meta.url)),
+  );
+  const result = readContractArtifactSpec(
+    serialize(contract, codec.Contract),
+    hashContract(contract),
+  );
+  if (result.kind !== "spec") throw new Error("The fixture has no spec");
+  return result.spec;
+})();
+const permits = defineSignedOperation<unknown>({ spec: permitSpec });
+/** A deployed permit wallet: its spec types requests as `WalletRequest`. */
+const VERIFIER = addressFromBase58(
+  "9vYzBVZxGrDKWjE2CB3dczgkEeQCqHVDUSfGWU6mBQLa",
+);
+
+/**
+ * Types a request as the SDK does, with the permit wallet's spec for
+ * {@link VERIFIER}. The fake node serves no specs, so tests use this in
+ * place of the RPC read; the e2e tests use the real one.
+ */
+const describeOperation: typeof describeSignedOperationRequest = async (
+  _client,
+  request,
+) => {
+  const untyped = (message: string) =>
+    new ThruputError("signedOperationUntyped", message, {
+      context: { reason: "test" },
+    } as never);
+  if (toBase58(request.verifyingContract) !== toBase58(VERIFIER))
+    throw untyped("The verifying contract has no typed SignedOp interface");
+  let value: unknown;
+  try {
+    value = permits.decodeBody(request.body);
+  } catch {
+    throw untyped("The body is not one canonical WalletRequest");
+  }
+  return {
+    spec: permitSpec,
+    type: permits.type,
+    typeDef: permits.typeDef,
+    request: value,
+    preimage: permits.preimage({
+      network: request.network,
+      verifyingContract: request.verifyingContract,
+      blockExpiryHeight: request.blockExpiryHeight,
+      nonce: request.nonce,
+      body: value,
+    }),
+  };
+};
+
 function fakeClient() {
   return {
     discovery: { network: { networkHash: hashFromBase58(HASH) } },
@@ -153,6 +216,7 @@ async function start({ ready }: { ready?: () => Promise<void> } = {}) {
     networks,
     accounts,
     balanceTimeoutMs: 50,
+    describeOperation,
   });
   const events: string[] = [];
   const sendChange = vi.fn(async (_tabId: number, message: ChangeMessage) => {
@@ -1334,6 +1398,133 @@ describe("signing", () => {
     expect((await submit(setup, result.signedTransaction)).error).toMatchObject(
       { code: 4100 },
     );
+  });
+
+  describe("operations", () => {
+    const permit = {
+      case: "Permit",
+      value: [{ token: NATIVE_TOKEN_ADDRESS, spender: VERIFIER, amount: 5n }],
+    };
+    const params = (
+      setup: Connected,
+      overrides: Record<string, string> = {},
+    ) => ({
+      account: setup.list[0]!.address,
+      networkHash: HASH,
+      verifyingContract: toBase58(VERIFIER),
+      blockExpiryHeight: "110",
+      nonce: "7",
+      body: toHex0x(permits.encodeBody(permit)),
+      ...overrides,
+    });
+    const ask = (setup: Connected, overrides?: Record<string, string>) =>
+      setup.page.request({
+        method: "signOperation",
+        params: params(setup, overrides),
+      });
+
+    it("shows a request typed from the chain, and signs its preimage", async () => {
+      const setup = await connected();
+      const reply = ask(setup);
+      await vi.waitFor(() => expect(setup.opened).toHaveLength(1));
+      const id = setup.opened[0]!;
+      expect(setup.approvals.view(id)).toMatchObject({
+        kind: "operation",
+        origin: ORIGIN,
+        account: setup.list[0]!.address,
+        operation: {
+          verifyingContract: toBase58(VERIFIER),
+          contractName: null,
+          requestType: "WalletRequest",
+          request: `Permit({ token: ${toBase58(NATIVE_TOKEN_ADDRESS)} (Native token), spender: ${toBase58(VERIFIER)}, amount: 5 })`,
+          expiryHeight: "110",
+          blocksLeft: "100",
+          nonce: "7",
+        },
+      });
+      setup.approvals.approve(id, []);
+      const { result, error } = await reply;
+      expect(error).toBeUndefined();
+      const preimage = permits.preimage({
+        network: networkHash(hashFromBase58(HASH)),
+        verifyingContract: VERIFIER,
+        blockExpiryHeight: 110n,
+        nonce: 7n,
+        body: permit,
+      });
+      const account = setup.list[0]!;
+      await expect(
+        verifySignOperationResult(result, preimage, {
+          address: account.address,
+          publicKey: account.publicKey,
+          nonce: "0",
+        }),
+      ).resolves.toBeDefined();
+    });
+
+    it.each([
+      [
+        "a contract whose spec cannot type it",
+        { verifyingContract: toBase58(NATIVE_TOKEN_ADDRESS) },
+        "no typed SignedOp interface",
+      ],
+      [
+        "a body with bytes after the request",
+        { body: `${toHex0x(permits.encodeBody(permit))}00` },
+        "not one canonical",
+      ],
+      ["an expired operation", { blockExpiryHeight: "10" }, "has expired"],
+      [
+        "an expiry too far ahead",
+        { blockExpiryHeight: String(10n + MAX_EXPIRY_BLOCKS + 1n) },
+        "within 1800 blocks",
+      ],
+    ])(
+      "refuses %s before it opens a window",
+      async (_name, overrides, message) => {
+        const setup = await connected();
+        const { error } = await ask(setup, overrides);
+        expect(error).toMatchObject({ code: -32602 });
+        expect(error!.message).toContain(message);
+        expect(setup.opened).toEqual([]);
+      },
+    );
+
+    it("refuses an account that the site does not see", async () => {
+      const setup = await connected();
+      await setup.connections.grant("futurenet", ORIGIN, [
+        setup.list[1]!.address,
+      ]);
+      const { error } = await ask(setup);
+      expect(error).toMatchObject({ code: 4100 });
+      expect(setup.opened).toEqual([]);
+    });
+
+    it("signs nothing when the operation expires while the user reviews it", async () => {
+      const setup = await connected();
+      const reply = ask(setup);
+      await vi.waitFor(() => expect(setup.opened).toHaveLength(1));
+      setup.rpc.getChainTip.mockResolvedValue({
+        blockHeight: 110n,
+        blockHash: new Uint8Array(32),
+      });
+      setup.approvals.approve(setup.opened[0]!, []);
+      const { result, error } = await reply;
+      expect(result).toBeUndefined();
+      expect(error!.message).toContain("expired while it waited");
+    });
+
+    it("signs nothing when the session changes while the window is open", async () => {
+      const setup = await connected();
+      const reply = ask(setup);
+      await vi.waitFor(() => expect(setup.opened).toHaveLength(1));
+      // A lock or a network change starts a new epoch.
+      setup.session.advanceEpoch();
+      setup.approvals.approve(setup.opened[0]!, []);
+      const { result, error } = await reply;
+      expect(result).toBeUndefined();
+      expect(error).toMatchObject({ code: 4100 });
+    });
   });
 });
 

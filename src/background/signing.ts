@@ -1,4 +1,5 @@
 import {
+  Ed25519Signer,
   hashFromBase58,
   hashSignedTransaction,
   networkHash as toNetworkHash,
@@ -7,7 +8,9 @@ import {
   type Transaction,
 } from "@thruputchain/client";
 import {
+  verifySignOperationResult,
   verifySignTransactionResult,
+  type SignOperationResult,
   type SignTransactionResult,
   type WalletAccount as WireAccount,
 } from "@thruputchain/client/provider";
@@ -57,5 +60,28 @@ export async function signFor(
     hex,
     toWire(account),
     networkHash,
+  );
+}
+
+/**
+ * Sign a `SignedOp` operation's preimage with an account's Ed25519 key, and
+ * check the signature as an app would. The seed is zeroed after use.
+ */
+export async function signOperationFor(
+  accounts: AccountsModule,
+  account: WalletAccount,
+  preimage: Uint8Array,
+): Promise<SignOperationResult> {
+  const seed = await accounts.seedFor(account.id);
+  let signature: Uint8Array;
+  try {
+    signature = (await Ed25519Signer.fromSeed(seed).sign(preimage)).ed25519;
+  } finally {
+    seed.fill(0);
+  }
+  return verifySignOperationResult(
+    { signature: toHex0x(signature) },
+    preimage,
+    toWire(account),
   );
 }

@@ -269,7 +269,7 @@ export function formatValue(
       // The grants list shows what each call gets.
       if (ty?.v === ContractTypeKind.SignedToken) {
         emit("auth token (");
-        typeName(ty.signed_token_payload, scope, depth + 1);
+        writeTypeName(ty.signed_token_payload, scope, depth + 1, emit, limits);
         emit(")");
         return;
       }
@@ -375,83 +375,87 @@ export function formatValue(
       }
     };
 
-    /**
-     * A type's name, such as `PermitGrant`, `Vec<Vote>` or `PermitGrant or
-     * DeleteAllowanceGrant`. It writes through `emit`, so the preview's
-     * budget stops a long one.
-     */
-    function typeName(
-      type: ContractType | undefined,
-      outer: Scope,
-      depth: number,
-    ) {
-      if (depth >= MAX_DEPTH) {
-        emit(ELLIPSIS);
-        limits.cut();
-        return;
-      }
-      const [ty, scope] = resolve(type, outer);
-      const part = (child: ContractType) => typeName(child, scope, depth + 1);
-      const list = (children: readonly ContractType[], separator: string) =>
-        children.forEach((child, index) => {
-          if (index > 0) emit(separator);
-          part(child);
-        });
-      switch (ty?.v) {
-        case ContractTypeKind.Named:
-          emitName(ty.named.name.declared);
-          if (ty.named.args.length > 0) {
-            emit("<");
-            list(ty.named.args, ", ");
-            emit(">");
-          }
-          return;
-        case ContractTypeKind.AnyOf:
-          list(ty.any_of, " or ");
-          return;
-        case ContractTypeKind.Option:
-          emit("Option<");
-          part(ty.option_inner);
-          emit(">");
-          return;
-        case ContractTypeKind.Vector:
-          emit("Vec<");
-          part(ty.vector.element);
-          emit(">");
-          return;
-        case ContractTypeKind.Array:
-          emit("[");
-          part(ty.array.element);
-          emit(`; ${ty.array.len}]`);
-          return;
-        case ContractTypeKind.Tuple:
-          emit("(");
-          list(ty.tuple, ", ");
-          emit(")");
-          return;
-        case ContractTypeKind.Encoded:
-          emit("Encoded<");
-          part(ty.encoded_inner);
-          emit(">");
-          return;
-        case ContractTypeKind.SignedToken:
-          emit("auth token<");
-          part(ty.signed_token_payload);
-          emit(">");
-          return;
-        default:
-          emit((ty && KIND_NAMES[ty.v]) ?? "unknown type");
-      }
-    }
-
-    /** A name from the spec. A cut one could look like another: record it. */
-    function emitName(name: string) {
-      if (name.length > NAME_CHARS) limits.cut();
-      emit(fieldName(name));
-    }
-
     visit(value, type, null, 0);
   });
+}
+
+/**
+ * A type's name, such as `PermitGrant`, `Vec<Vote>` or `PermitGrant or
+ * DeleteAllowanceGrant`. It writes through `emit`, so the preview's budget
+ * stops a long one.
+ */
+function writeTypeName(
+  type: ContractType | undefined,
+  outer: Scope,
+  depth: number,
+  emit: (part: string) => void,
+  limits: Limits,
+): void {
+  if (depth >= MAX_DEPTH) {
+    emit(ELLIPSIS);
+    limits.cut();
+    return;
+  }
+  const [ty, scope] = resolve(type, outer);
+  const part = (child: ContractType) =>
+    writeTypeName(child, scope, depth + 1, emit, limits);
+  const list = (children: readonly ContractType[], separator: string) =>
+    children.forEach((child, index) => {
+      if (index > 0) emit(separator);
+      part(child);
+    });
+  switch (ty?.v) {
+    case ContractTypeKind.Named:
+      // A cut name could look like another: record the cut.
+      if (ty.named.name.declared.length > NAME_CHARS) limits.cut();
+      emit(fieldName(ty.named.name.declared));
+      if (ty.named.args.length > 0) {
+        emit("<");
+        list(ty.named.args, ", ");
+        emit(">");
+      }
+      return;
+    case ContractTypeKind.AnyOf:
+      list(ty.any_of, " or ");
+      return;
+    case ContractTypeKind.Option:
+      emit("Option<");
+      part(ty.option_inner);
+      emit(">");
+      return;
+    case ContractTypeKind.Vector:
+      emit("Vec<");
+      part(ty.vector.element);
+      emit(">");
+      return;
+    case ContractTypeKind.Array:
+      emit("[");
+      part(ty.array.element);
+      emit(`; ${ty.array.len}]`);
+      return;
+    case ContractTypeKind.Tuple:
+      emit("(");
+      list(ty.tuple, ", ");
+      emit(")");
+      return;
+    case ContractTypeKind.Encoded:
+      emit("Encoded<");
+      part(ty.encoded_inner);
+      emit(">");
+      return;
+    case ContractTypeKind.SignedToken:
+      emit("auth token<");
+      part(ty.signed_token_payload);
+      emit(">");
+      return;
+    default:
+      emit((ty && KIND_NAMES[ty.v]) ?? "unknown type");
+  }
+}
+
+/** A type's name as text, within the preview's budget. */
+export function formatTypeName(type: ContractType, limits: Limits): string {
+  return limits.render((emit) => writeTypeName(type, null, 0, emit, limits));
 }
 
 function elementType(

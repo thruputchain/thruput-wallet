@@ -71,9 +71,12 @@ export default defineContentScript({
       info: PROVIDER_INFO,
       // "tokenAuthorization": the preview shows every grant and forwarded
       // token, and the wallet refuses what it cannot show (assertReviewable).
+      // "signOperation": the wallet types a SignedOp request from the
+      // verifying contract's on-chain spec, and refuses what it cannot type.
       supportedMethods: Object.freeze([
         "getCapabilities",
         "tokenAuthorization",
+        "signOperation",
       ]),
       request(request: ProviderRequest): Promise<unknown> {
         if (pending.size >= MAX_PENDING_REQUESTS)

@@ -1,14 +1,18 @@
 import {
   addressFromBase58,
+  createProviderWalletClient,
   createThruputClient,
+  defineSignedOperation,
   gasAmount,
   isThruputError,
   localnet,
   parseUnits,
   prepareContractDeployment,
+  randomNonce,
   rv32Contract,
   signedToken,
   toBase58,
+  toHex0x,
   walletGasLimit,
   type Invocation,
   type TransactionReceipt,
@@ -22,8 +26,10 @@ import {
   MAX_DEFAULT_WALLET_CALLS,
   parseSubmitTransactionResult,
   parseWalletProviderError,
+  parseWalletSession,
   type SignTransactionResult,
 } from "@thruputchain/client/provider";
+import { getEffectiveContractSpec } from "@thruputchain/client/actions";
 import type { PendingWalletTransaction } from "@thruputchain/client/wallet";
 import {
   codec,
@@ -33,6 +39,7 @@ import {
 } from "@thruputchain/protocol";
 import {
   useBalance,
+  useClient,
   useExecute,
   useWaitForTransactionReceipt,
   useWallet,
@@ -125,6 +132,11 @@ function savePending(pending: PendingWalletTransaction) {
 function App() {
   const wallet = useWallet();
   const walletClient = useWalletClient();
+  const client = useClient();
+  // A SignedOp operation: the contract that verifies it, and who may spend
+  // the grant it mints.
+  const [verifier, setVerifier] = useState("");
+  const [spender, setSpender] = useState("");
   const balance = useBalance();
   const execute = useExecute();
   const [signed, setSigned] = useState<SignTransactionResult | null>(null);
@@ -266,6 +278,78 @@ function App() {
         }),
       );
       return `submitted ${reply.hash}`;
+    });
+
+  /**
+   * Ask the wallet to sign a permit for the verifying contract. The dapp
+   * reads the contract's spec from the chain to encode the request; the
+   * wallet reads it again to type what it shows.
+   */
+  const signPermit = () =>
+    run(async () => {
+      const { provider, address: account } = connected();
+      // The client's own adapter: the React bindings' wallet client has no
+      // signOperation yet.
+      const session = parseWalletSession(
+        await provider.request({ method: "getSession" }),
+      );
+      const operations = createProviderWalletClient({
+        client,
+        provider,
+        account: session.accounts.find((entry) => entry.address === account)!,
+        networkHash: session.networkHash,
+      });
+      const address = addressFromBase58(verifier);
+      const contract = await getEffectiveContractSpec(client, {
+        address,
+        context: "nested",
+      });
+      if (contract.artifactSpec?.kind !== "spec")
+        throw new Error("The contract has no spec");
+      const signing = defineSignedOperation({
+        spec: contract.artifactSpec.spec,
+      });
+      const { op, signature } = await operations.signOperation(signing, {
+        verifyingContract: address,
+        blockExpiryHeight: (await client.getChainTip()).blockHeight + 100n,
+        nonce: randomNonce(),
+        body: {
+          case: "Permit",
+          value: [
+            {
+              token: NATIVE_TOKEN_ADDRESS,
+              spender: addressFromBase58(spender),
+              amount: 2_000n,
+            },
+          ],
+        },
+      });
+      operations.dispose();
+      return `operation ${JSON.stringify({
+        blockExpiryHeight: op.block_expiry_height.toString(),
+        nonce: op.nonce.toString(),
+        signature: toHex0x(signature),
+      })}`;
+    });
+
+  /** A raw request with any body, for a contract the dapp does not check. */
+  const signRawOperation = () =>
+    run(async () => {
+      const { provider, address } = connected();
+      await provider.request({
+        method: "signOperation",
+        params: {
+          account: address,
+          networkHash: wallet.networkHash,
+          verifyingContract: verifier,
+          blockExpiryHeight: (
+            (await client.getChainTip()).blockHeight + 100n
+          ).toString(),
+          nonce: "1",
+          body: "0x00",
+        },
+      });
+      return "signed";
     });
 
   const checkCapabilities = () =>
@@ -416,6 +500,24 @@ function App() {
       </button>
       <button type="button" onClick={deploy}>
         Deploy
+      </button>
+      <label htmlFor="verifier">Verifying contract</label>
+      <input
+        id="verifier"
+        value={verifier}
+        onChange={(event) => setVerifier(event.target.value)}
+      />
+      <label htmlFor="spender">Spender</label>
+      <input
+        id="spender"
+        value={spender}
+        onChange={(event) => setSpender(event.target.value)}
+      />
+      <button type="button" onClick={signPermit}>
+        Sign permit
+      </button>
+      <button type="button" onClick={signRawOperation}>
+        Sign raw operation
       </button>
     </main>
   );

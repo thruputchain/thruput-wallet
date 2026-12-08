@@ -272,7 +272,8 @@ export interface WalletTransaction {
 }
 
 /** A request that waits for the user in the approval window. */
-export type ApprovalView = ConnectApprovalView | SignApprovalView;
+export type ApprovalView =
+  ConnectApprovalView | SignApprovalView | OperationApprovalView;
 
 interface ApprovalBase {
   id: string;
@@ -291,6 +292,38 @@ export interface SignApprovalView extends ApprovalBase {
   /** The signing account address, base58. */
   account: string;
   transaction: TransactionSummary;
+}
+
+/** A site asks the user to sign one `SignedOp` operation. */
+export interface OperationApprovalView extends ApprovalBase {
+  kind: "operation";
+  /** The signing account address, base58. */
+  account: string;
+  operation: OperationSummary;
+}
+
+/**
+ * A `SignedOp` operation, typed from the verifying contract's on-chain spec.
+ * The site sends only the request's bytes; the type comes from the chain.
+ */
+export interface OperationSummary {
+  /** The contract that verifies the signature and acts on it, base58. */
+  verifyingContract: string;
+  /** A known name for the verifying contract. */
+  contractName: string | null;
+  /** The request's type, as the contract's spec names it. */
+  requestType: string;
+  /** The decoded request. */
+  request: string;
+  /** The last block at which the operation can execute, a decimal string. */
+  expiryHeight: string;
+  /**
+   * Blocks from the chain tip to the expiry when the wallet read it, a
+   * decimal string, or null if unknown.
+   */
+  blocksLeft: string | null;
+  /** The signer's replay guard, a decimal string. */
+  nonce: string;
 }
 
 /** What the wallet knows about a transaction before it signs it. */

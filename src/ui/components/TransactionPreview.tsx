@@ -205,7 +205,7 @@ function Grant({ grant, label }: { grant: GrantPreview; label: string }) {
  * The whole value is always there to read, because the wallet signs only
  * what it shows in full.
  */
-function Value({ text }: { text: string }) {
+export function Value({ text }: { text: string }) {
   if (text.length <= COLLAPSE_CHARS) return text;
   return (
     <details>

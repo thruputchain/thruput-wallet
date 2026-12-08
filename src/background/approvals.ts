@@ -4,6 +4,7 @@ import { WalletError } from "@/shared/errors";
 import type {
   ApprovalView,
   ConnectApprovalView,
+  OperationApprovalView,
   SignApprovalView,
 } from "@/shared/messages";
 
@@ -220,6 +221,21 @@ export function createApprovals({
       ...details
     }: SiteRequest<SignApprovalView> & { session: string }): Promise<void> {
       await open({ ...details, kind: "sign" }, documentId, session);
+    },
+
+    /**
+     * Ask the user to sign a `SignedOp` operation. Resolves when they
+     * approve. `session` is the site's session; a change to it ends the
+     * request.
+     */
+    async requestOperation({
+      documentId,
+      session,
+      ...details
+    }: SiteRequest<OperationApprovalView> & {
+      session: string;
+    }): Promise<void> {
+      await open({ ...details, kind: "operation" }, documentId, session);
     },
 
     /** The approval for the window that shows it. */
