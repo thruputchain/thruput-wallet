@@ -320,11 +320,22 @@ export function formatValue(
         const field = (child: unknown, childType?: ContractType) =>
           visit(child, childType, inner, depth + 1);
         const record = item as Record<string, unknown>;
+        // The decoder keeps one value for each name, so a definition that
+        // repeats a field or case name can hide a value. Refuse it as cut.
+        if (definition && repeatsNames(definition)) limits.cut();
         if (definition?.v === ContractTypeDefKind.TypeDefUnion) {
           const union = record as { case?: unknown; value?: unknown };
           const entry = definition.union_def.cases.find(
             (candidate) => candidate.name === union.case,
           );
+          // A case that the definition lacks, or a value for a case that
+          // holds none, would not show: the preview is not complete.
+          if (
+            !entry ||
+            (entry.case_type.v === ContractUnionCaseKind.UnionCaseVoid &&
+              union.value !== undefined)
+          )
+            limits.cut();
           const caseName = String(union.case);
           if (caseName.length > NAME_CHARS) limits.cut();
           emit(fieldName(caseName));
@@ -456,6 +467,43 @@ function writeTypeName(
 /** A type's name as text, within the preview's budget. */
 export function formatTypeName(type: ContractType, limits: Limits): string {
   return limits.render((emit) => writeTypeName(type, null, 0, emit, limits));
+}
+
+const hasRepeats = (names: readonly string[]) =>
+  new Set(names).size !== names.length;
+
+/**
+ * Whether a definition repeats a field or case name, or a field name inside
+ * one case. Checked once for each definition.
+ */
+const repeated = new WeakMap<ContractTypeDef, boolean>();
+
+function repeatsNames(definition: ContractTypeDef): boolean {
+  let result = repeated.get(definition);
+  if (result === undefined) {
+    switch (definition.v) {
+      case ContractTypeDefKind.TypeDefStruct:
+        result = hasRepeats(
+          definition.struct_def.fields.map((field) => field.name),
+        );
+        break;
+      case ContractTypeDefKind.TypeDefUnion:
+        result =
+          hasRepeats(definition.union_def.cases.map((entry) => entry.name)) ||
+          definition.union_def.cases.some(
+            (entry) =>
+              entry.case_type.v === ContractUnionCaseKind.UnionCaseStruct &&
+              hasRepeats(
+                entry.case_type.struct_fields.map((field) => field.name),
+              ),
+          );
+        break;
+      default:
+        result = false;
+    }
+    repeated.set(definition, result);
+  }
+  return result;
 }
 
 function elementType(

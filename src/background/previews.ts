@@ -17,7 +17,6 @@ import {
   describeDefaultWalletRequests,
   describeSignedOperationRequest,
   getEffectiveContractSpec,
-  readViews,
   type SignedOperationDescription,
   type SignedOperationRequestBytes,
   type WalletMint,
@@ -29,11 +28,7 @@ import {
   type ContractSpec,
   type ContractTypeDef,
 } from "@thruputchain/client/contract";
-import {
-  DefaultWallet,
-  ERC20Metadata,
-  ERC20Spec,
-} from "@thruputchain/client/contracts";
+import { DefaultWallet, ERC20Spec } from "@thruputchain/client/contracts";
 import { MAX_DEFAULT_WALLET_CALLS } from "@thruputchain/client/provider";
 import type { AuthTokenNode } from "@thruputchain/protocol";
 import { WalletError } from "@/shared/errors";
@@ -50,9 +45,6 @@ import type { AccountsModule } from "./accounts";
 import type { NetworksModule } from "./networks";
 import type { TokensModule } from "./tokens";
 import {
-  MAX_SYMBOL,
-  shown,
-  visible,
   createLimits,
   definitionsOf,
   formatBytes,
@@ -189,7 +181,6 @@ export function createPreviews({
   showAddress = toBase58,
 }: PreviewsOptions) {
   const contracts = new Map<string, Promise<Contract>>();
-  const tokens = new Map<string, Promise<Token | null>>();
 
   /**
    * Remember a read, but forget it if it fails or `keep` refuses it, and keep
@@ -253,44 +244,23 @@ export function createPreviews({
     );
   }
 
-  function tokenAt(
-    client: CoreThruputClient,
-    networkHash: string,
+  /**
+   * The symbol and decimals of a token that the wallet knows on a network:
+   * the native token, or a token that the user tracks. A contract's own
+   * metadata is never used to label an amount: it could claim any symbol,
+   * such as "000 000 USDC", so other amounts show as plain numbers.
+   */
+  function knownToken(
+    network: WalletNetwork,
     address: ContractAddress,
-  ): Promise<Token | null> {
-    if (toBase58(address) === NATIVE_TOKEN)
-      return Promise.resolve({
-        symbol: NATIVE_SYMBOL,
-        decimals: NATIVE_DECIMALS,
-      });
-    return cached(
-      tokens,
-      `${networkHash}:${toBase58(address)}`,
-      async (signal) => {
-        const {
-          results: [symbol, decimals],
-        } = await readViews(
-          client,
-          {
-            calls: [
-              ERC20Metadata.v0_1.symbol.viewRequest({ address }),
-              ERC20Metadata.v0_1.decimals.viewRequest({ address }),
-            ],
-          },
-          { signal },
-        );
-        if (symbol.kind !== "return" || decimals.kind !== "return") return null;
-        const places = Number(decimals.value);
-        if (typeof symbol.value !== "string" || !(places >= 0 && places <= 30))
-          return null;
-        const text = shown(symbol.value, MAX_SYMBOL);
-        // A token must not pass for the native token, or show no unit.
-        if (!visible(text) || text.toLowerCase().includes("native"))
-          return null;
-        return { symbol: text, decimals: places };
-      },
-      (token) => token !== null,
-    );
+  ): Token | null {
+    const base58 = toBase58(address);
+    if (base58 === NATIVE_TOKEN)
+      return { symbol: NATIVE_SYMBOL, decimals: NATIVE_DECIMALS };
+    const token = tracked
+      ?.list(network)
+      .find((entry) => entry.address === base58);
+    return token ? { symbol: token.symbol, decimals: token.decimals } : null;
   }
 
   /**
@@ -367,13 +337,7 @@ export function createPreviews({
       view.source = contract.source;
       view.method = `${limits.name(decoded.interfaceName)}.${limits.name(decoded.methodName)}`;
       const amounts = AMOUNT_ARGUMENTS.get(key);
-      const token =
-        amounts && client
-          ? await withTimeout(
-              tokenAt(client, networkHash, call.invoked_address),
-              deadline,
-            )
-          : null;
+      const token = amounts ? knownToken(current, call.invoked_address) : null;
       // No await from here to the end, so that the cut count belongs to this
       // call alone.
       const cutsBefore = limits.cuts;

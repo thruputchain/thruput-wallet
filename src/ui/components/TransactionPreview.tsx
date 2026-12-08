@@ -7,7 +7,7 @@ import { formatCount, shorten } from "../format";
 import { useShowAddress } from "../wallet";
 import { Notice } from "./Notice";
 
-/** Values longer than this show collapsed, with their start as a summary. */
+/** Raw hex longer than this shows collapsed, with its start as a summary. */
 const COLLAPSE_CHARS = 240;
 
 const SOURCES: Record<CallPreview["source"], string> = {
@@ -201,12 +201,13 @@ function Grant({ grant, label }: { grant: GrantPreview; label: string }) {
 }
 
 /**
- * A value in full. A long one shows collapsed: its start, and its length.
- * The whole value is always there to read, because the wallet signs only
- * what it shows in full.
+ * A value in full. Only long raw hex shows collapsed, with its start and its
+ * length: decoded text always shows whole, so that a long field cannot push
+ * the ones after it out of sight. The whole value is always there to read,
+ * because the wallet signs only what it shows in full.
  */
 export function Value({ text }: { text: string }) {
-  if (text.length <= COLLAPSE_CHARS) return text;
+  if (text.length <= COLLAPSE_CHARS || !/^0x[0-9a-f]*$/.test(text)) return text;
   return (
     <details>
       <summary className="cursor-pointer">

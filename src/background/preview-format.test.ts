@@ -253,3 +253,73 @@ describe("formatValue on a crafted spec", () => {
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 });
+
+describe("formatValue on a definition that could hide a value", () => {
+  const union = (
+    name: string,
+    cases: [string, ContractType[] | null][],
+  ): ContractTypeDef =>
+    ({
+      v: ContractTypeDefKind.TypeDefUnion,
+      union_def: {
+        name: id(name),
+        type_params: [],
+        cases: cases.map(([caseName, tuple], index) => ({
+          name: caseName,
+          discriminant: BigInt(index),
+          case_type: tuple
+            ? { v: ContractUnionCaseKind.UnionCaseTuple, tuple }
+            : { v: ContractUnionCaseKind.UnionCaseVoid },
+        })),
+      },
+    }) as never;
+
+  it("records a cut for a struct that repeats a field name", () => {
+    // The decoder keeps one "to": the preview would show it twice.
+    const request = struct(
+      "Req",
+      [],
+      [
+        ["to", kind(ContractTypeKind.Address)],
+        ["to", kind(ContractTypeKind.Address)],
+      ],
+    );
+    const { truncated } = format({ to: new Uint8Array(32) }, named("Req"), [
+      request,
+    ]);
+    expect(truncated).toBe(true);
+  });
+
+  it("records a cut for a union that repeats a case name", () => {
+    const ping = union("Ping", [
+      ["Ping", null],
+      ["Ping", [kind(ContractTypeKind.U64)]],
+    ]);
+    const { truncated } = format({ case: "Ping", value: [5n] }, named("Ping"), [
+      ping,
+    ]);
+    expect(truncated).toBe(true);
+  });
+
+  it("records a cut for a value under a case that holds none", () => {
+    const ping = union("Ping", [["Ping", null]]);
+    const { truncated } = format({ case: "Ping", value: [5n] }, named("Ping"), [
+      ping,
+    ]);
+    expect(truncated).toBe(true);
+  });
+
+  it("does not cut a union whose case and value match", () => {
+    const ping = union("Ping", [
+      ["Ping", null],
+      ["Pong", [kind(ContractTypeKind.U64)]],
+    ]);
+    expect(format({ case: "Ping" }, named("Ping"), [ping])).toEqual({
+      text: "Ping",
+      truncated: false,
+    });
+    expect(
+      format({ case: "Pong", value: [5n] }, named("Ping"), [ping]),
+    ).toEqual({ text: "Pong(5)", truncated: false });
+  });
+});
