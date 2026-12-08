@@ -27,7 +27,8 @@ const MAX_NAME_LENGTH = 32;
 const RPC_TIMEOUT_MS = 15_000;
 /** How long a cached client is trusted before its identity is read again. */
 const IDENTITY_CHECK_MS = 60_000;
-const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+/** Hosts that may use plain HTTP: the ones the extension's CSP allows. */
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1"]);
 
 const LOCALNET = localnet();
 /** The local node's network hash, fixed by the SDK. */

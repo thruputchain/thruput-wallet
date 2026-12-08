@@ -470,6 +470,39 @@ describe("transactions", () => {
     }
   });
 
+  it("keeps the record while another broadcast of the same bytes runs", async () => {
+    const { transactions } = await start();
+    const bytes = await signed();
+    // The second broadcast waits in its send until the first has ended.
+    let release!: () => void;
+    const send = node.client.sendTransaction;
+    node.client.sendTransaction = async (request) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return send(request);
+    };
+    const first = transactions
+      .broadcast(
+        node.client as unknown as CoreThruputClient,
+        entry(bytes),
+        () => {
+          throw new Error("The page closed");
+        },
+      )
+      .catch((error: unknown) => error);
+    const second = transactions.broadcast(
+      node.client as unknown as CoreThruputClient,
+      entry(bytes),
+    );
+    expect(await first).toMatchObject({ message: "The page closed" });
+    // The second broadcast still sends these bytes: their record stays.
+    expect(transactions.list("local")).toHaveLength(1);
+    await vi.waitFor(() => expect(release).toBeDefined());
+    release();
+    await second;
+    expect(node.sent).toHaveLength(1);
+    expect(transactions.list("local")).toHaveLength(1);
+  });
+
   it("forgets bytes that never left the wallet", async () => {
     const { transactions } = await start();
     const { hash } = await transactions.add(entry(await signed()));

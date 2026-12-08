@@ -53,6 +53,12 @@ export function createHandlers({
     networks: networks.list(),
   });
 
+  /** Throw `locked` unless the wallet is unlocked. */
+  const requireUnlocked = () => {
+    if (!session.isUnlocked())
+      throw new WalletError("locked", "Unlock the wallet first");
+  };
+
   /** The selected account's address. Throws while the wallet is locked. */
   const selectedAddress = (): string => {
     const account = accounts
@@ -114,14 +120,17 @@ export function createHandlers({
     decideApproval: async ({ id, approve, accountIds }) => {
       if (!approve) approvals.reject(id);
       else {
-        if (!session.isUnlocked())
-          throw new WalletError("locked", "Unlock the wallet first");
+        requireUnlocked();
         approvals.approve(id, accountIds ?? []);
       }
       return null;
     },
-    listConnections: async () =>
-      provider.list().map(({ origin, accounts }) => ({ origin, accounts })),
+    listConnections: async () => {
+      requireUnlocked();
+      return provider
+        .list()
+        .map(({ origin, accounts }) => ({ origin, accounts }));
+    },
     revokeConnection: andState(({ origin }) => provider.revoke(origin)),
     getPortfolio: async () => {
       const account = selectedAddress();
@@ -166,21 +175,25 @@ export function createHandlers({
         throw new WalletError("invalidInput", "Unknown account");
       return history.page(account, cursors);
     },
-    listTransactions: async () => transactions.list(networks.selected().id),
+    listTransactions: async () => {
+      requireUnlocked();
+      return transactions.list(networks.selected().id);
+    },
     resendTransaction: async ({ hash }) => {
       // A broadcast needs an unlocked session, as approvals do. A lock while
       // the wallet connects stops it.
-      if (!session.isUnlocked())
-        throw new WalletError("locked", "Unlock the wallet first");
+      requireUnlocked();
       const started = session.epoch();
       await transactions.resend(hash, () => session.assertEpoch(started));
       return null;
     },
     stopTransaction: async ({ hash }) => {
+      requireUnlocked();
       await transactions.stop(hash);
       return null;
     },
     clearTransactions: async ({ account }) => {
+      requireUnlocked();
       await transactions.clearFinished(networks.selected().id, account);
       return null;
     },

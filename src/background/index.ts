@@ -211,6 +211,8 @@ export function startBackground() {
     signatures,
     transactions,
     provider,
+    /** The UI's message API, as wallet pages reach it. */
+    route,
   };
 }
 

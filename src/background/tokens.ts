@@ -221,31 +221,52 @@ export function createTokens({ store, networks }: TokensOptions) {
       };
       const address = addressFromBase58(account);
       const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
+      /** Each token's balance, as a decimal string, or null if unreadable. */
+      const read = (batch: readonly WalletToken[]) =>
+        readViews(
+          client,
+          {
+            calls: batch.map((token) =>
+              ERC20.v0_1.getBalanceOf.viewRequest({
+                address: addressFromBase58(token.address),
+                args: { addr: address },
+              }),
+            ),
+          },
+          { signal },
+        ).then(({ results }) =>
+          results.map((result) =>
+            result.kind === "return" ? result.value.toString() : null,
+          ),
+        );
+      /**
+       * One read for every token. One token that answers with bytes the
+       * client cannot decode fails the whole batch, so then each token is
+       * read alone, and only that one shows as unknown.
+       */
+      const readBalances = async (
+        batch: readonly WalletToken[],
+      ): Promise<(string | null)[]> => {
+        if (batch.length === 0) return [];
+        try {
+          return await read(batch);
+        } catch {
+          return Promise.all(
+            batch.map((token) =>
+              read([token]).then(
+                ([balance]) => balance ?? null,
+                () => null,
+              ),
+            ),
+          );
+        }
+      };
       const [native, tokenBalances] = await Promise.all([
         client
           .getBalance({ address }, { signal })
           .then((result) => result.rawBalance.toString())
           .catch(() => null),
-        tokens.length === 0
-          ? Promise.resolve([])
-          : readViews(
-              client,
-              {
-                calls: tokens.map((token) =>
-                  ERC20.v0_1.getBalanceOf.viewRequest({
-                    address: addressFromBase58(token.address),
-                    args: { addr: address },
-                  }),
-                ),
-              },
-              { signal },
-            )
-              .then(({ results }) =>
-                results.map((result) =>
-                  result.kind === "return" ? result.value.toString() : null,
-                ),
-              )
-              .catch(() => tokens.map(() => null)),
+        readBalances(tokens),
       ]);
       unchanged();
       return {

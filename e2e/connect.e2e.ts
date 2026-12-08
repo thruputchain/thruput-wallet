@@ -46,6 +46,39 @@ describe(`connect (${BROWSER})`, () => {
     expect(sites).toEqual([]);
   });
 
+  it("answers a page that comes back from the back-forward cache", async () => {
+    const dapp = await openDapp(setup);
+    await dapp.click("Connect");
+    await decide(
+      await waitForApproval(setup.browser, "Connect to 127.0.0.1"),
+      "Connect",
+    );
+    await waitForText(dapp, "status", "connected");
+    await dapp.click("Check capabilities");
+    await waitForText(dapp, "result", "maxCalls 16");
+
+    // Leave for another site, then come back with Back. The page that used
+    // the wallet is restored from the cache, with its port to the wallet
+    // closed. A page on the same site would not be cached.
+    await dapp.navigate(setup.dappUrl.replace("127.0.0.1", "localhost"));
+    await dapp.back();
+    await waitForText(dapp, "status", "connected");
+    // Chromium restores the page from the cache; this test is about that
+    // case. Firefox may load it again, which must work too.
+    if (BROWSER === "chromium")
+      expect(await dapp.text("restored")).toBe("restored");
+
+    // A new request gets its reply.
+    await dapp.click("Check capabilities");
+    await waitFor(
+      async () => (await dapp.text("result")) === "maxCalls 16",
+      "a reply after the page came back",
+      { context: () => dapp.bodyText() },
+    );
+    await dapp.click("Disconnect");
+    await waitForText(dapp, "status", "disconnected");
+  });
+
   /**
    * The wallet sends a session change to the page when its own state
    * changes, not only when the page asks. The dapp shows each one.

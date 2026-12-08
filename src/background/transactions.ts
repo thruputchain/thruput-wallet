@@ -348,6 +348,9 @@ export function createTransactions({
       );
   }
 
+  /** Broadcasts in progress, by transaction hash. */
+  const sending = new Map<string, number>();
+
   const api = {
     /**
      * Throw unless the wallet can save one more record. Call it before work
@@ -401,37 +404,61 @@ export function createTransactions({
       entry: NewTransaction,
       beforeSend: () => void = () => {},
     ): Promise<string> {
-      let saved: { hash: string; created: boolean };
+      // Count this broadcast before anything waits, so that a concurrent
+      // broadcast of the same bytes always sees it.
+      let key: string;
       try {
-        saved = await api.add(entry);
+        key = toBase58(
+          hashSignedTransaction(
+            parseSignedTransactionHex(entry.signedTransaction),
+          ),
+        );
       } catch (error) {
         throw new TransactionNotSaved(error);
       }
-      // Only this send's own record may be removed: an earlier send of the
-      // same bytes may have reached the network.
-      const { hash, created } = saved;
+      sending.set(key, (sending.get(key) ?? 0) + 1);
       try {
-        beforeSend();
-      } catch (error) {
-        if (created) await api.remove(hash).catch(() => undefined);
-        throw error;
-      }
-      try {
-        await sendTransaction(
-          client,
-          parseSignedTransactionHex(entry.signedTransaction),
-        );
-      } catch (error) {
-        const outcome = sendOutcome(error);
-        if (outcome === "refused" || (outcome === "notSubmitted" && created))
-          await api
-            .sendFailed(hash, outcome, entry.origin)
-            .catch(() => undefined);
-        throw error;
+        let saved: { hash: string; created: boolean };
+        try {
+          saved = await api.add(entry);
+        } catch (error) {
+          throw new TransactionNotSaved(error);
+        }
+        const { hash, created } = saved;
+        // Only this send's own record may be removed, and only while no
+        // other broadcast of the same bytes runs: an earlier send may have
+        // reached the network, and a later one will send them.
+        const mayRemove = () => created && sending.get(hash) === 1;
+        try {
+          beforeSend();
+        } catch (error) {
+          if (mayRemove()) await api.remove(hash).catch(() => undefined);
+          throw error;
+        }
+        try {
+          await sendTransaction(
+            client,
+            parseSignedTransactionHex(entry.signedTransaction),
+          );
+        } catch (error) {
+          const outcome = sendOutcome(error);
+          if (
+            outcome === "refused" ||
+            (outcome === "notSubmitted" && mayRemove())
+          )
+            await api
+              .sendFailed(hash, outcome, entry.origin)
+              .catch(() => undefined);
+          throw error;
+        } finally {
+          void track();
+        }
+        return hash;
       } finally {
-        void track();
+        const left = (sending.get(key) ?? 1) - 1;
+        if (left > 0) sending.set(key, left);
+        else sending.delete(key);
       }
-      return hash;
     },
 
     /** Record that the first send failed, from what the SDK knows. */

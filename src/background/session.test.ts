@@ -211,6 +211,32 @@ describe("epochs", () => {
     ).toBeNull();
   });
 
+  it("starts after a restart even when clearing the expired session fails", async () => {
+    const { session } = await startSession();
+    await session.unlock(KEY);
+    time += 60 * 60_000;
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(browser.storage.session, "set").mockRejectedValueOnce(
+      new Error("failed"),
+    );
+    // restore() resolves, so the background answers requests.
+    const restarted = await startSession();
+    expect(restarted.session.isUnlocked()).toBe(false);
+    expect(restarted.session.lockIncomplete()).toBe(true);
+  });
+
+  it("unlocks even when the auto-lock alarm cannot be set, and still locks on time", async () => {
+    const { session } = await startSession();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(browser.alarms, "create").mockRejectedValueOnce(
+      new Error("no alarms"),
+    );
+    await session.unlock(KEY);
+    expect(session.isUnlocked()).toBe(true);
+    time += 60 * 60_000;
+    expect(session.isUnlocked()).toBe(false);
+  });
+
   it("stays locked when the lock write fails, and retries the write", async () => {
     const { session } = await startSession();
     await session.unlock(KEY);

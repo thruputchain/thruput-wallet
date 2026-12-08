@@ -47,7 +47,7 @@ import {
   WalletProvider,
 } from "@thruputchain/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { nativePermit } from "../permit";
 
@@ -143,6 +143,15 @@ function App() {
   const [pending, setPending] = useState<string | null>(null);
   const receipt = useWaitForTransactionReceipt({ hash: pending });
   const [result, setResult] = useState("");
+  // Whether the browser restored this page from the back-forward cache.
+  const [restored, setRestored] = useState(false);
+  useEffect(() => {
+    const onShow = (event: PageTransitionEvent) => {
+      if (event.persisted) setRestored(true);
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, []);
 
   function run(task: () => Promise<string>) {
     setResult("waiting");
@@ -456,6 +465,7 @@ function App() {
       <p data-testid="balance">{balance.data?.rawBalance.toString() ?? ""}</p>
       <p data-testid="error">{wallet.error?.message ?? ""}</p>
       <p data-testid="result">{result}</p>
+      <p data-testid="restored">{restored ? "restored" : ""}</p>
       <p data-testid="hash">{signed?.hash ?? ""}</p>
       <p data-testid="pending">{pending ?? ""}</p>
       <p data-testid="receipt">

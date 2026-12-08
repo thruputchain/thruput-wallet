@@ -182,6 +182,30 @@ describe("tokens", () => {
     });
   });
 
+  it("reads each token alone when one token fails the batch", async () => {
+    const tokens = await start();
+    const OTHER = "3zzuGnogcQY5C9QCmGiFSJXU2iX9iaJqLjYGRmSLPvQ5";
+    await tokens.add(TOKEN);
+    await tokens.add(OTHER);
+    // The other token answers with bytes the client cannot decode, which
+    // fails any read that includes it.
+    actions.readViews.mockImplementation(
+      async (
+        _client: unknown,
+        { calls }: { calls: { request: { address: Uint8Array } }[] },
+      ) => {
+        if (calls.some((call) => toBase58(call.request.address) === OTHER))
+          throw new Error("malformed return data");
+        return { stateBlockHeight: 1n, results: calls.map(() => ok(5n)) };
+      },
+    );
+    const { tokens: balances } = await tokens.balances(ACCOUNT);
+    expect(balances.map((token) => [token.address, token.balance])).toEqual([
+      [TOKEN, "5"],
+      [OTHER, null],
+    ]);
+  });
+
   it("never mixes two networks in one portfolio", async () => {
     const tokens = await start();
     client.getBalance.mockImplementation(async () => {

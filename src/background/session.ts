@@ -99,7 +99,13 @@ export function createSession({
       if (expected !== lockEpoch) return;
       active = next;
       clearFailed = false;
-      await browser.alarms.create(LOCK_ALARM, { when: next.deadline });
+      // Best effort: isUnlocked checks the deadline itself, so the wallet
+      // locks on time without the alarm. Only the lock event would be late.
+      await browser.alarms
+        .create(LOCK_ALARM, { when: next.deadline })
+        .catch((error: unknown) =>
+          console.warn("Could not set the auto-lock alarm", error),
+        );
     });
     saves = run.catch(() => undefined);
     return run;
@@ -165,7 +171,12 @@ export function createSession({
     /** Read the saved session after a background start. */
     async restore() {
       active = record.get();
-      if (active !== null && active.deadline <= now()) await lock();
+      // The lock clears memory first. If its storage write fails, the next
+      // lock retries it; the background must still start.
+      if (active !== null && active.deadline <= now())
+        await lock().catch((error: unknown) =>
+          console.warn("Could not clear the expired session", error),
+        );
     },
 
     isUnlocked,
