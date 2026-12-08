@@ -5,6 +5,7 @@ import {
   formatUnits,
   fromHex0x,
   hashContract,
+  isThruputError,
   toBase58,
   toHex0x,
   type ContractAddress,
@@ -14,8 +15,11 @@ import {
 } from "@thruputchain/client";
 import {
   describeDefaultWalletRequests,
+  describeSignedOperationRequest,
   getEffectiveContractSpec,
   readViews,
+  type SignedOperationDescription,
+  type SignedOperationRequestBytes,
   type WalletMint,
   type WalletRequestDescription,
 } from "@thruputchain/client/actions";
@@ -32,10 +36,12 @@ import {
 } from "@thruputchain/client/contracts";
 import { MAX_DEFAULT_WALLET_CALLS } from "@thruputchain/client/provider";
 import type { AuthTokenNode } from "@thruputchain/protocol";
+import { WalletError } from "@/shared/errors";
 import { NATIVE_DECIMALS, NATIVE_SYMBOL, NATIVE_TOKEN } from "@/shared/tokens";
 import type {
   CallPreview,
   GrantPreview,
+  OperationSummary,
   TransactionPreview,
   TransactionSummary,
   WalletNetwork,
@@ -50,6 +56,7 @@ import {
   createLimits,
   definitionsOf,
   formatBytes,
+  formatTypeName,
   formatValue,
 } from "./preview-format";
 
@@ -152,6 +159,8 @@ export interface PreviewsOptions {
   accounts: AccountsModule;
   /** The tracked tokens, whose names label their addresses. */
   tracked?: Pick<TokensModule, "list">;
+  /** Types a `SignedOp` request from the chain. Tests replace this. */
+  describeOperation?: typeof describeSignedOperationRequest;
   /** An address in decoded values, as the user sees it. Base58 by default. */
   showAddress?: (address: ContractAddress) => string;
   timeoutMs?: number;
@@ -172,6 +181,7 @@ export function createPreviews({
   networks,
   accounts,
   tracked,
+  describeOperation = describeSignedOperationRequest,
   timeoutMs = PREVIEW_TIMEOUT_MS,
   balanceTimeoutMs = BALANCE_TIMEOUT_MS,
   showAddress = toBase58,
@@ -482,6 +492,64 @@ export function createPreviews({
 
   return {
     describe,
+
+    /**
+     * A `SignedOp` operation, typed from the verifying contract's on-chain
+     * spec, and the preimage to sign. The request's type comes from the
+     * chain, never from the site. Throws `invalidInput` when the spec cannot
+     * type the request, and `unavailable` when the network does not answer.
+     * `truncated` is true when the request did not fit the preview.
+     */
+    async summarizeOperation(request: SignedOperationRequestBytes): Promise<{
+      summary: OperationSummary;
+      preimage: Uint8Array;
+      truncated: boolean;
+    }> {
+      const network = networks.selected();
+      let described: SignedOperationDescription;
+      try {
+        described = await describeOperation(await networks.client(), request, {
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (error) {
+        if (isThruputError(error, "signedOperationUntyped"))
+          throw new WalletError("invalidInput", error.message);
+        throw new WalletError(
+          "unavailable",
+          "Could not read the verifying contract",
+        );
+      }
+      const tip = await quickRead(
+        async (client, signal) =>
+          (await client.getChainTip({}, { signal })).blockHeight,
+      );
+      const named = names(network);
+      const label = (address: ContractAddress) => named.get(toBase58(address));
+      // The name has its own budget: a request that fits is not refused
+      // because its type's name is long.
+      const limits = createLimits();
+      const nameLimits = createLimits();
+      const text = formatValue(described.request, described.type, {
+        limits,
+        definitions: definitionsOf(described.spec),
+        label,
+        address: showAddress,
+      });
+      return {
+        summary: {
+          verifyingContract: toBase58(request.verifyingContract),
+          contractName: label(request.verifyingContract) ?? null,
+          requestType: formatTypeName(described.type, nameLimits),
+          request: text,
+          expiryHeight: request.blockExpiryHeight.toString(),
+          blocksLeft:
+            tip === null ? null : (request.blockExpiryHeight - tip).toString(),
+          nonce: request.nonce.toString(),
+        },
+        preimage: described.preimage,
+        truncated: limits.truncated || nameLimits.truncated,
+      };
+    },
 
     /**
      * What the user reviews before they sign a transaction: its hash,

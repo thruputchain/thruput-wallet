@@ -1,4 +1,10 @@
-import type { CoreThruputClient } from "@thruputchain/client";
+import {
+  addressFromBase58,
+  fromHex0x,
+  hashFromBase58,
+  networkHash as toNetworkHash,
+  type CoreThruputClient,
+} from "@thruputchain/client";
 import {
   assertWalletTransaction,
   MAX_DEFAULT_WALLET_CALLS,
@@ -7,6 +13,7 @@ import {
   parseTransactionHex,
   WalletProviderError,
   type ProviderRequest,
+  type SignOperationResult,
   type SignTransactionResult,
   type WalletCapabilities,
   type WalletSession,
@@ -29,7 +36,7 @@ import type { ApprovalsModule } from "./approvals";
 import type { ConnectionsModule } from "./connections";
 import type { NetworksModule } from "./networks";
 import { summaryOf, type PreviewsModule } from "./previews";
-import { signFor, toWire } from "./signing";
+import { signFor, signOperationFor, toWire } from "./signing";
 import type { SessionModule } from "./session";
 import {
   signedDigest,
@@ -54,8 +61,8 @@ interface KnownDocument {
 
 /**
  * The furthest expiry that a site can ask for, in blocks after the tip:
- * about an hour at 2 seconds a block. The site holds the signed bytes, and
- * can send them until they expire.
+ * about an hour at 2 seconds a block. The site keeps a signed transaction or
+ * operation, and can use it until it expires.
  */
 export const MAX_EXPIRY_BLOCKS = 1_800n;
 
@@ -90,17 +97,29 @@ function assertReviewable(summary: TransactionSummary) {
       -32602,
       "The wallet cannot show this transaction in full",
     );
+  assertExpiry(blocksLeft, "transaction");
+}
+
+/**
+ * Refuse an expiry that the wallet could not check, that has passed, or that
+ * is more than {@link MAX_EXPIRY_BLOCKS} ahead: the site keeps what the user
+ * signs, and can use it until then.
+ */
+function assertExpiry(
+  blocksLeft: string | null,
+  what: "transaction" | "operation",
+) {
   if (blocksLeft === null)
     throw new WalletProviderError(
       -32603,
       "The wallet could not read the network. Try again.",
     );
   if (BigInt(blocksLeft) <= 0n)
-    throw new WalletProviderError(-32602, "The transaction has expired");
+    throw new WalletProviderError(-32602, `The ${what} has expired`);
   if (BigInt(blocksLeft) > MAX_EXPIRY_BLOCKS)
     throw new WalletProviderError(
       -32602,
-      `The transaction must expire within ${MAX_EXPIRY_BLOCKS} blocks`,
+      `The ${what} must expire within ${MAX_EXPIRY_BLOCKS} blocks`,
     );
 }
 
@@ -252,7 +271,8 @@ export function createProvider({
     approvals.endWhere(
       "The site's session changed",
       (view, asked) =>
-        view.kind === "sign" && asked !== siteSession(view.origin),
+        (view.kind === "sign" || view.kind === "operation") &&
+        asked !== siteSession(view.origin),
     );
     const { networkHash: current } = networks.selected();
     await signatures.retire(
@@ -460,6 +480,100 @@ export function createProvider({
 
       case "submitTransaction":
         return submit(origin, request.params, isOpen);
+
+      case "signOperation":
+        return signOperation(origin, documentId, request.params, isOpen);
+    }
+  }
+
+  /**
+   * Show a `SignedOp` operation, typed from the verifying contract's
+   * on-chain spec, and sign it if the user approves. The site keeps the
+   * signature, so the wallet keeps no approval and broadcasts nothing.
+   */
+  async function signOperation(
+    origin: string,
+    documentId: string,
+    params: {
+      account: string;
+      networkHash: string;
+      verifyingContract: string;
+      blockExpiryHeight: string;
+      nonce: string;
+      body: string;
+    },
+    isOpen: () => boolean,
+  ): Promise<SignOperationResult> {
+    const started = session.epoch();
+    const { account, scope } = await scopeOf(origin, params);
+    // The parser checked each field's form, so these conversions hold.
+    const expiry = BigInt(params.blockExpiryHeight);
+    approvals.assertCanRequest(origin);
+    if (previewing.has(origin))
+      throw new WalletProviderError(
+        -32002,
+        "This site already has a request waiting in the wallet",
+      );
+    previewing.add(origin);
+    let described: Awaited<ReturnType<PreviewsModule["summarizeOperation"]>>;
+    try {
+      described = await previews
+        .summarizeOperation({
+          network: toNetworkHash(hashFromBase58(params.networkHash)),
+          verifyingContract: addressFromBase58(params.verifyingContract),
+          blockExpiryHeight: expiry,
+          nonce: BigInt(params.nonce),
+          body: fromHex0x(params.body),
+        })
+        .catch((error: unknown) => {
+          throw toProviderError(error);
+        });
+    } finally {
+      previewing.delete(origin);
+    }
+    const checkpoint = () => {
+      if (!isOpen()) throw new WalletProviderError(4900, "The page closed");
+      assertAllowed(started, scope);
+    };
+    // First, so that a change during the preview reports as a change.
+    checkpoint();
+    const { summary, preimage, truncated } = described;
+    if (truncated)
+      throw new WalletProviderError(
+        -32602,
+        "The wallet cannot show this request in full",
+      );
+    assertExpiry(summary.blocksLeft, "operation");
+    await approvals.requestOperation({
+      origin,
+      documentId,
+      session: scope.session,
+      networkId: scope.networkId,
+      account: account.address,
+      operation: summary,
+    });
+    // The user can take a while: the operation may expire meanwhile.
+    const tip = await chainTip();
+    checkpoint();
+    if (tip >= expiry)
+      throw new WalletProviderError(
+        -32602,
+        "The operation expired while it waited",
+      );
+    const result = await signOperationFor(accounts, account, preimage);
+    checkpoint();
+    return result;
+  }
+
+  /** The chain tip's height, as a provider error if the node does not answer. */
+  async function chainTip(): Promise<bigint> {
+    try {
+      return (await (await networks.client()).getChainTip()).blockHeight;
+    } catch {
+      throw new WalletProviderError(
+        -32603,
+        "The wallet could not read the network. Try again.",
+      );
     }
   }
 
@@ -514,17 +628,9 @@ export function createProvider({
       transaction: summary,
     });
     // The user can take a while: the transaction may expire meanwhile.
-    const tip = await networks
-      .client()
-      .then((client) => client.getChainTip())
-      .catch(() => {
-        throw new WalletProviderError(
-          -32603,
-          "The wallet could not read the network. Try again.",
-        );
-      });
+    const tip = await chainTip();
     checkpoint();
-    if (tip.blockHeight >= transaction.uniquifier.block_expiry_height)
+    if (tip >= transaction.uniquifier.block_expiry_height)
       throw new WalletProviderError(
         -32602,
         "The transaction expired while it waited",

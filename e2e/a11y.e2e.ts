@@ -1,3 +1,4 @@
+import { gasAmount, parsePublicKey, toBase58 } from "@thruputchain/client";
 import axe from "axe-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Page } from "./browsers";
@@ -12,6 +13,7 @@ import {
   waitForText,
   type WalletSetup,
 } from "./harness";
+import { permitWallet, specMethod } from "./permit";
 
 const BROWSER = process.env.E2E_BROWSER ?? "chromium";
 
@@ -109,5 +111,26 @@ describe(`accessibility (${BROWSER})`, () => {
     const sign = await waitForApproval(setup.browser, "Sign for");
     await audit(sign, "Sign approval");
     await decide(sign, "Reject");
+
+    // A SignedOp operation, for a permit wallet that the account owns.
+    const sender = setup.scenario.actor("sender");
+    const permit = permitWallet(sender.account.address);
+    const { address } = await sender.deploy(permit.deployment, {
+      amount: 50_000_000n,
+      initializer: specMethod(permit.spec, "PermitWallet", "initialize").call({
+        address: permit.deployment.address,
+        gasLimit: gasAmount(2_000_000n),
+        args: {
+          administrator: sender.account.address,
+          owner: parsePublicKey(setup.account.publicKey),
+        },
+      }),
+    });
+    await dapp.fill("Verifying contract", toBase58(address));
+    await dapp.fill("Spender", toBase58(sender.account.address));
+    await dapp.click("Sign permit");
+    const operation = await waitForApproval(setup.browser, "WalletRequest");
+    await audit(operation, "Operation approval");
+    await decide(operation, "Reject");
   });
 });

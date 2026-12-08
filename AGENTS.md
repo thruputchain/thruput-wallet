@@ -11,6 +11,7 @@
 - Use npm and the checked-in `package-lock.json`. Develop with Node 24 (`.nvmrc`). The floor is Node 22.13, because ESLint requires it.
 - `.npmrc` sets `ignore-scripts=true` and `save-exact=true`. Pin every dependency to an exact version.
 - All dependencies, including `@thruputchain/*`, install from the public npm registry.
+- `@thruputchain/react` 0.14.0 (the e2e dapp) and `@thruputchain/testkit` 0.4.0 (the e2e harness) declare a peer of client `^0.31.0`. `overrides` in `package.json` gives them the wallet's client. Remove each override when a release accepts the wallet's client version.
 - WXT generates types in `.wxt/`. `npm run typecheck` runs `wxt prepare` first. Run `npm run prepare:types` after a fresh install if your editor shows missing types.
 
 ## Verify
@@ -35,6 +36,7 @@
 - Approvals (`src/background/approvals.ts`) open `approval.html?id=<uuid>`. They end on decision, window close, page navigation, timeout, lock or network change.
 - The wallet signs only what the user can review in full: it refuses a transaction whose preview omits calls or grants, and one that expires more than `MAX_EXPIRY_BLOCKS` (about an hour) after the tip, because the site keeps the signed bytes.
 - The provider announces `"tokenAuthorization"` in `supportedMethods`, so the SDK sends it transactions that mint or forward auth tokens. This promises that the preview shows every grant that the root mints and every token that each call gets. Keep that true, or remove the announcement.
+- The provider announces `"signOperation"`: it types a `SignedOp` request from the verifying contract's on-chain spec (`previews.summarizeOperation`, through the SDK's `describeSignedOperationRequest`), never from the site. It refuses a request that it cannot type or show in full, and the same expiries as a transaction. It keeps no approval and broadcasts nothing.
 - A signed transaction gets a signed approval (`src/background/signatures.ts`) in `storage.session`: a digest of the exact signed bytes, bound to origin, account and network. `submitTransaction` uses it once. Lock, unlock, network change and any change to the site's session retire it.
 - Every broadcast saves a record first (`src/background/transactions.ts`, `storage.local`). The module tracks pending records on the selected network to a final state. It resends the same signed bytes only on `retry`, never makes a first broadcast, and never signs a replacement.
 - Input schemas use Valibot. Do not use Zod: its bundle contains `new Function`, which the CSP rule below forbids and Firefox's linter flags.

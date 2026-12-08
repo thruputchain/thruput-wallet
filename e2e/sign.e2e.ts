@@ -122,12 +122,13 @@ describe(`sign and submit (${BROWSER})`, () => {
     await waitForText(dapp, "result", `submitted ${hash}`);
   });
 
-  it("advertises its batch limit and that it shows grants", async () => {
+  it("advertises its batch limit, that it shows grants, and that it signs operations", async () => {
     await dapp.click("Check capabilities");
     await waitForText(dapp, "result", "maxCalls 16");
     expect((await dapp.text("methods")).split(",")).toEqual([
       "getCapabilities",
       "tokenAuthorization",
+      "signOperation",
     ]);
   });
 
