@@ -40,6 +40,7 @@ import {
   signTransaction,
 } from "@thruputchain/client/transaction";
 import { codec, NATIVE_TOKEN_ADDRESS, serialize } from "@thruputchain/protocol";
+import { ContractTypeKind } from "@thruputchain/client/contract";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Browser } from "wxt/browser";
 import { fakeBrowser } from "wxt/testing/fake-browser";
@@ -1551,6 +1552,58 @@ describe("signing", () => {
         code: 4900,
         message: "The wallet could not reach the network",
       });
+    });
+
+    it("refuses a contract whose spec does not verify, and keeps the site's client usable", async () => {
+      const setup = await connected();
+      describeOperation.mockRejectedValueOnce(
+        new ThruputError("contractVerificationFailed", "bad artifact", {
+          context: {},
+        } as never),
+      );
+      const { error } = await ask(setup);
+      // Not 4900, which would tell the site's client the wallet is gone.
+      expect(error).toEqual({
+        code: -32602,
+        message: "The verifying contract's spec does not match its code",
+      });
+      expect(setup.opened).toEqual([]);
+    });
+
+    it("reports an answer from the node that it cannot read as its own failure", async () => {
+      const setup = await connected();
+      describeOperation.mockRejectedValueOnce(
+        new ThruputError("rpcValueUnsupported", "unknown selection", {
+          context: {},
+        } as never),
+      );
+      const { error } = await ask(setup);
+      expect(error).toMatchObject({ code: -32603 });
+      expect(setup.opened).toEqual([]);
+    });
+
+    it("refuses a request type whose name is too long to show", async () => {
+      const setup = await connected();
+      // A type with many arguments: each name is short, the whole is not.
+      const id =
+        permits.type.v === ContractTypeKind.Named
+          ? permits.type.named.name
+          : null;
+      describeOperation.mockImplementationOnce(async (client, request) => ({
+        ...(await describeFixture(client, request)),
+        type: {
+          v: ContractTypeKind.Named,
+          named: {
+            name: id!,
+            // About 2,000 characters, over the 1,024 that a name can use.
+            args: Array(400).fill({ v: ContractTypeKind.U64 }),
+          },
+        },
+      }));
+      const { error } = await ask(setup);
+      expect(error).toMatchObject({ code: -32602 });
+      expect(error!.message).toContain("cannot show this request in full");
+      expect(setup.opened).toEqual([]);
     });
 
     it("refuses when it cannot read the chain tip", async () => {
