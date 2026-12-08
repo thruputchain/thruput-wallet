@@ -494,12 +494,6 @@ export function createPreviews({
     describe,
 
     /**
-     * What the user reviews before they sign a transaction: its hash,
-     * compute limit, the account's free balance, expiry and preview. The
-     * balance and the chain tip are null when the node is slow.
-     * `hex` is the unsigned transaction as hex.
-     */
-    /**
      * A `SignedOp` operation, typed from the verifying contract's on-chain
      * spec, and the preimage to sign. The request's type comes from the
      * chain, never from the site. Throws `invalidInput` when the spec cannot
@@ -531,7 +525,10 @@ export function createPreviews({
       );
       const named = names(network);
       const label = (address: ContractAddress) => named.get(toBase58(address));
+      // The name has its own budget: a request that fits is not refused
+      // because its type's name is long.
       const limits = createLimits();
+      const nameLimits = createLimits();
       const text = formatValue(described.request, described.type, {
         limits,
         definitions: definitionsOf(described.spec),
@@ -542,7 +539,7 @@ export function createPreviews({
         summary: {
           verifyingContract: toBase58(request.verifyingContract),
           contractName: label(request.verifyingContract) ?? null,
-          requestType: formatTypeName(described.type, limits),
+          requestType: formatTypeName(described.type, nameLimits),
           request: text,
           expiryHeight: request.blockExpiryHeight.toString(),
           blocksLeft:
@@ -550,10 +547,16 @@ export function createPreviews({
           nonce: request.nonce.toString(),
         },
         preimage: described.preimage,
-        truncated: limits.truncated,
+        truncated: limits.truncated || nameLimits.truncated,
       };
     },
 
+    /**
+     * What the user reviews before they sign a transaction: its hash,
+     * compute limit, the account's free balance, expiry and preview. The
+     * balance and the chain tip are null when the node is slow.
+     * `hex` is the unsigned transaction as hex.
+     */
     async summarize(
       transaction: Transaction,
       hex: string,

@@ -91,8 +91,8 @@ export function OperationRequest({
         the contract does.
       </p>
       <Notice>
-        Signing sends nothing. The site gets the signature, and the contract
-        accepts it once, until it expires.
+        Signing sends nothing. The site gets the signature, and can use it until
+        it expires. A contract that follows SignedOp accepts it only once.
       </Notice>
       {decide.error && (
         <Notice tone="error">{errorMessage(decide.error)}</Notice>

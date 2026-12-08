@@ -9,7 +9,7 @@ The artifacts are example contracts from
   token to the wallet, and the test dapp deploys it through the wallet.
 - `permit_wallet.rv32a` (`permit-wallet`): a `SignedOp` wallet. The tests
   deploy it with the wallet's account as its owner, ask the wallet to sign a
-  permit, and spend the grant that the contract mints for the signature.
+  permit, and check that the contract accepts the signature once.
 
 | File                  | SHA-256                                                            |
 | --------------------- | ------------------------------------------------------------------ |

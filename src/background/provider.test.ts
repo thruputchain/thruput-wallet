@@ -129,7 +129,7 @@ const VERIFIER = addressFromBase58(
  * {@link VERIFIER}. The fake node serves no specs, so tests use this in
  * place of the RPC read; the e2e tests use the real one.
  */
-const describeOperation: typeof describeSignedOperationRequest = async (
+const describeFixture: typeof describeSignedOperationRequest = async (
   _client,
   request,
 ) => {
@@ -159,6 +159,8 @@ const describeOperation: typeof describeSignedOperationRequest = async (
     }),
   };
 };
+
+const describeOperation = vi.fn(describeFixture);
 
 function fakeClient() {
   return {
@@ -1512,6 +1514,68 @@ describe("signing", () => {
       const { result, error } = await reply;
       expect(result).toBeUndefined();
       expect(error!.message).toContain("expired while it waited");
+    });
+
+    it("refuses a request that it cannot show in full", async () => {
+      const setup = await connected();
+      describeOperation.mockImplementationOnce(async (client, request) => ({
+        ...(await describeFixture(client, request)),
+        // More entries than the preview's budget can show.
+        request: {
+          case: "Permit",
+          value: Array(200_000).fill(permit.value[0]),
+        },
+      }));
+      const { error } = await ask(setup);
+      expect(error).toMatchObject({ code: -32602 });
+      expect(error!.message).toContain("cannot show this request in full");
+      expect(setup.opened).toEqual([]);
+    });
+
+    it("refuses a request for another network", async () => {
+      const setup = await connected();
+      const { error } = await ask(setup, {
+        networkHash: "11111111111111111111111111111111",
+      });
+      expect(error).toMatchObject({ code: 4901 });
+      expect(setup.opened).toEqual([]);
+    });
+
+    it("says only that the network failed when the spec read fails", async () => {
+      const setup = await connected();
+      describeOperation.mockRejectedValueOnce(
+        new Error("fetch failed: https://user:secret@rpc.example"),
+      );
+      const { error } = await ask(setup);
+      expect(error).toEqual({
+        code: 4900,
+        message: "The wallet could not reach the network",
+      });
+    });
+
+    it("refuses when it cannot read the chain tip", async () => {
+      const setup = await connected();
+      setup.rpc.getChainTip.mockRejectedValue(new Error("offline"));
+      const { error } = await ask(setup);
+      expect(error).toMatchObject({ code: -32603 });
+      expect(setup.opened).toEqual([]);
+    });
+
+    it("ends the request when the site's session changes", async () => {
+      const setup = await connected();
+      const reply = ask(setup);
+      await vi.waitFor(() => expect(setup.opened).toHaveLength(1));
+      await setup.accounts.setHidden(setup.list[0]!.id, true);
+      await setup.provider.publish();
+      expect((await reply).error).toMatchObject({ code: 4001 });
+    });
+
+    it("ends the request when the page closes", async () => {
+      const setup = await connected();
+      const reply = ask(setup);
+      await vi.waitFor(() => expect(setup.opened).toHaveLength(1));
+      setup.page.close();
+      expect((await reply).error).toMatchObject({ code: 4001 });
     });
 
     it("signs nothing when the session changes while the window is open", async () => {
