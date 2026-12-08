@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   addressPlaceholder,
+  COLLAPSE_CHARS,
+  collapses,
   displayAddress,
   expiresIn,
   explorerLink,
@@ -30,6 +32,19 @@ describe("format", () => {
     expect(expiresIn(1n)).toBe("in 1 block, under a minute");
     expect(expiresIn(100n)).toBe("in 100 blocks, about 3 minutes");
     expect(expiresIn(1_800n)).toBe("in 1,800 blocks, about 60 minutes");
+  });
+
+  it("collapses only long raw hex, and shows decoded values whole", () => {
+    const long = COLLAPSE_CHARS + 1;
+    expect(collapses(`0x${"ab".repeat(long)}`)).toBe(true);
+    expect(collapses(`0x${"ab".repeat(COLLAPSE_CHARS / 2 - 1)}`)).toBe(false);
+    // A decoded struct with a long memo: its recipient and amount follow.
+    const decoded = `{ memo: "${"m".repeat(long)}", to: Abc, amount: 5 }`;
+    expect(collapses(decoded)).toBe(false);
+    // A decoded request in an operation approval reads the same way.
+    expect(
+      collapses(`Permit({ token: ${"T".repeat(long)}, amount: 2000 })`),
+    ).toBe(false);
   });
 
   it("joins explorer links without a double slash", () => {

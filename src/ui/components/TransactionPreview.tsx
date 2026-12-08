@@ -3,12 +3,9 @@ import type {
   GrantPreview,
   TransactionPreview as Preview,
 } from "@/shared/messages";
-import { formatCount, shorten } from "../format";
+import { collapses, COLLAPSE_CHARS, formatCount, shorten } from "../format";
 import { useShowAddress } from "../wallet";
 import { Notice } from "./Notice";
-
-/** Raw hex longer than this shows collapsed, with its start as a summary. */
-const COLLAPSE_CHARS = 240;
 
 const SOURCES: Record<CallPreview["source"], string> = {
   spec: "On-chain spec",
@@ -207,7 +204,7 @@ function Grant({ grant, label }: { grant: GrantPreview; label: string }) {
  * because the wallet signs only what it shows in full.
  */
 export function Value({ text }: { text: string }) {
-  if (text.length <= COLLAPSE_CHARS || !/^0x[0-9a-f]*$/.test(text)) return text;
+  if (!collapses(text)) return text;
   return (
     <details>
       <summary className="cursor-pointer">
