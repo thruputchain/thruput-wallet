@@ -23,6 +23,21 @@ export default defineConfig({
   modules: ["@wxt-dev/module-react"],
   vite: () => ({ plugins: [tailwindcss()] }),
   targetBrowsers: ["chrome", "firefox"],
+  // The Firefox sources zip must rebuild the same extension, so it keeps the
+  // Node version and npm settings, and nothing local or generated.
+  zip: {
+    dotSources: true,
+    excludeSources: [
+      // In a git worktree, .git is a file.
+      ".git",
+      ".git/**",
+      ".github/**",
+      ".wxt/**",
+      ".output/**",
+      ".env*",
+      "web-ext-artifacts/**",
+    ],
+  },
   // Firefox defaults to MV2 in WXT. Build MV3 for both browsers.
   manifestVersion: 3,
   manifest: ({ browser, command }) => ({

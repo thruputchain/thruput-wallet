@@ -4,6 +4,15 @@ A browser wallet for [Thruput](https://www.thruput.network/), for Chrome and Fir
 
 > **Beta.** The wallet supports Futurenet and local nodes. Futurenet tokens have no value. Do not use a recovery phrase that holds real funds.
 
+## Install
+
+Download the latest release from the [releases page](https://github.com/thruputchain/thruput-wallet/releases).
+
+- **Firefox:** download `thruput-wallet-<version>-firefox.xpi`, open it from your downloads, and click **Add**. Mozilla signed it. To upgrade, install the next release the same way. Your wallet stays.
+- **Chrome:** extract `thruput-wallet-<version>-chrome.zip` to a folder that you keep, then load it as in [Load the extension](#load-the-extension). To upgrade, replace the files in the same folder with the next release, then click **Reload** on the extension. Do not remove the extension or load another folder: Chrome would treat it as a new extension, with an empty wallet. Keep your recovery phrase.
+
+Each release lists the SHA-256 checksum of each file.
+
 ## Requirements
 
 - Node.js 24 (see `.nvmrc`). Node.js 22.13 or later also works.
@@ -55,6 +64,26 @@ npm run dev:firefox     # Firefox
 The end-to-end tests start their own local node. They need the `thruput` CLI on `PATH`; [AGENTS.md](AGENTS.md#end-to-end-tests) gives the version and the details.
 
 The extension icons in `public/icon/` are placeholders, made from `assets/icon.svg`.
+
+## Release
+
+1. Set `version` in `package.json` (the manifest takes it from there), and merge to `main`.
+2. Tag that commit on `main`, and push the tag:
+
+   ```sh
+   git tag v0.1.0
+   git push origin v0.1.0
+   ```
+
+The [release workflow](.github/workflows/release.yml) checks that the tag matches `package.json` and is on `main`, runs the checks, and builds both browsers. Mozilla signs the Firefox add-on as unlisted, with the sources zip. The workflow then publishes a GitHub release with the Chrome zip, the signed Firefox `.xpi`, the sources zip and their checksums.
+
+CI must have passed on the tagged commit. The release does not run the end-to-end tests again.
+
+The signing job runs in the `release` environment. Its secrets `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` are API credentials from the [Firefox Add-ons Developer Hub](https://addons.mozilla.org/developers/addon/api/key/), for an account that has accepted Mozilla's developer agreement. Only `v*` tags may use the environment, so a workflow on another branch cannot read the secrets.
+
+Mozilla signs each version once. If the `publish` job fails, re-run only that job. If the `package` job fails after Mozilla signed the add-on, download the signed file from the Developer Hub, or release a new version.
+
+The sources zip rebuilds the same extension: `npm ci`, then `npm run build:firefox`.
 
 ## License
 
