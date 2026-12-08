@@ -30,6 +30,8 @@ export default defineContentScript({
     // The same documents as the bridge: a sandboxed document has no bridge,
     // so a provider there would never answer.
     if (window !== window.top || window.origin !== location.origin) return;
+    // The same documents as the bridge: it needs a secure context.
+    if (!window.isSecureContext) return;
 
     const pending = new Map<
       string,

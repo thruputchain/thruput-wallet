@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { browser } from "wxt/browser";
 import { fakeBrowser } from "wxt/testing/fake-browser";
+import { createUiRequest } from "@/shared/messages";
 import { startBackground } from "./index";
 
 const PHRASE =
@@ -56,5 +58,20 @@ describe("background wiring", () => {
     const background = await started();
     await background.networks.select("futurenet");
     await vi.waitFor(async () => expect(await background.stored()).toEqual([]));
+  });
+
+  it.each([
+    ["listTransactions", undefined],
+    ["listConnections", undefined],
+    ["stopTransaction", { hash: "x" }],
+    ["clearTransactions", { account: "x" }],
+  ] as const)("refuses %s while the wallet is locked", async (op, input) => {
+    const background = await started();
+    await background.session.lock();
+    const response = await background.route(
+      createUiRequest(op, input as never),
+      { id: browser.runtime.id, url: browser.runtime.getURL("/popup.html") },
+    );
+    expect(response).toMatchObject({ ok: false, error: { code: "locked" } });
   });
 });

@@ -26,6 +26,9 @@ export default defineContentScript({
     // Only a top-level document with a real origin. A sandboxed document
     // has an opaque origin, and must not act for the site that serves it.
     if (window !== window.top || window.origin !== location.origin) return;
+    // The wallet needs a secure context: HTTPS, or a local address such as
+    // localhost. A plain-HTTP site gets no provider.
+    if (!window.isSecureContext) return;
 
     const documentId = crypto.randomUUID();
     const pending = new Set<string>();
@@ -37,6 +40,14 @@ export default defineContentScript({
       window.postMessage(message, location.origin);
     const fail = (id: string, error: ProviderErrorData) =>
       post({ channel: CONTENT_CHANNEL, id, error });
+
+    /** Forget the port, and fail the requests that waited on it. */
+    function dropPort() {
+      port = undefined;
+      for (const id of pending)
+        fail(id, { code: 4900, message: "The wallet disconnected" });
+      pending.clear();
+    }
 
     function connect(restored = false): Browser.runtime.Port {
       if (port) return port;
@@ -53,11 +64,9 @@ export default defineContentScript({
       });
       next.onDisconnect.addListener(() => {
         // The background stopped or restarted. Its approvals are gone, so
-        // waiting requests fail; the next request connects again.
-        port = undefined;
-        for (const id of pending)
-          fail(id, { code: 4900, message: "The wallet disconnected" });
-        pending.clear();
+        // waiting requests fail; the next request connects again. A late
+        // event from a port that was already replaced changes nothing.
+        if (port === next) dropPort();
       });
       port = next;
       return next;
@@ -86,10 +95,24 @@ export default defineContentScript({
       }
     });
 
-    // A page restored from the back-forward cache lost its port. Connect
-    // again if it used the wallet, so that it gets session changes.
+    // The browser closes the port when the page enters the back-forward
+    // cache, but it may not tell this script: a message on that port would
+    // never get a reply. On a restored page, drop the port, and connect
+    // again if the page used the wallet, so that it gets session changes.
     window.addEventListener("pageshow", (event) => {
-      if (event.persisted && used && !port) connect(true);
+      if (!event.persisted) return;
+      const stale = port;
+      dropPort();
+      try {
+        stale?.disconnect();
+      } catch {
+        // Already closed.
+      }
+      try {
+        if (used) connect(true);
+      } catch {
+        // The extension was updated or removed. The next request reports it.
+      }
     });
 
     browser.runtime.onMessage.addListener(

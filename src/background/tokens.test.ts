@@ -1,9 +1,11 @@
 import {
   addressFromBase58,
   addressToStrkey,
+  ThruputError,
   toBase58,
   type CoreThruputClient,
 } from "@thruputchain/client";
+import { ERC20 } from "@thruputchain/client/contracts";
 import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeBrowser } from "wxt/testing/fake-browser";
@@ -22,6 +24,15 @@ const TOKEN = "8SWGT4cBqcADCAbjYfV1GLP6EyMEYhevqHax1pyjE1e8";
 const ACCOUNT = "BHfqrDnWrT259PjciruPMzWQuHRS8c5ebK34PqpAtLig";
 
 const ok = (value: unknown) => ({ kind: "return", value });
+/** The error that the SDK's decoder throws for a balance it cannot read. */
+function undecodable(): unknown {
+  try {
+    ERC20.v0_1.getBalanceOf.decodeReturn(new Uint8Array([1, 2, 3]));
+  } catch (error) {
+    return error;
+  }
+  throw new Error("The decoder read malformed bytes");
+}
 
 let selected: { id: string; networkHash: string | null };
 const client = { getBalance: vi.fn() };
@@ -180,6 +191,45 @@ describe("tokens", () => {
       native: null,
       tokens: [expect.objectContaining({ balance: null })],
     });
+  });
+
+  it("reads each token alone when one token fails the batch", async () => {
+    const tokens = await start();
+    const OTHER = "3zzuGnogcQY5C9QCmGiFSJXU2iX9iaJqLjYGRmSLPvQ5";
+    await tokens.add(TOKEN);
+    await tokens.add(OTHER);
+    // The other token answers with bytes the client cannot decode, which
+    // fails any read that includes it.
+    actions.readViews.mockImplementation(
+      async (
+        _client: unknown,
+        { calls }: { calls: { request: { address: Uint8Array } }[] },
+      ) => {
+        if (calls.some((call) => toBase58(call.request.address) === OTHER))
+          throw undecodable();
+        return { stateBlockHeight: 1n, results: calls.map(() => ok(5n)) };
+      },
+    );
+    const { tokens: balances } = await tokens.balances(ACCOUNT);
+    expect(balances.map((token) => [token.address, token.balance])).toEqual([
+      [TOKEN, "5"],
+      [OTHER, null],
+    ]);
+  });
+
+  it("makes no read per token when the node is down", async () => {
+    const tokens = await start();
+    await tokens.add(TOKEN);
+    await tokens.add("3zzuGnogcQY5C9QCmGiFSJXU2iX9iaJqLjYGRmSLPvQ5");
+    actions.readViews.mockClear();
+    actions.readViews.mockRejectedValue(
+      new ThruputError("httpRequestFailed", "connection refused", {
+        context: {},
+      } as never),
+    );
+    const { tokens: balances } = await tokens.balances(ACCOUNT);
+    expect(balances.map((token) => token.balance)).toEqual([null, null]);
+    expect(actions.readViews).toHaveBeenCalledOnce();
   });
 
   it("never mixes two networks in one portfolio", async () => {

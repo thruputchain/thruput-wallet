@@ -23,6 +23,10 @@ export interface Page {
   bodyText(): Promise<string>;
   /** Load the page again, as a navigation. */
   reload(): Promise<void>;
+  /** Go to another URL in the same tab. */
+  navigate(url: string): Promise<void>;
+  /** Go back one page in the tab's history, as the Back button does. */
+  back(): Promise<void>;
   /** Close the page, as the user would. */
   close(): Promise<void>;
   isClosed(): Promise<boolean>;
@@ -73,6 +77,9 @@ async function launchChromium(): Promise<WalletBrowser> {
         `--disable-extensions-except=${extension}`,
         `--load-extension=${extension}`,
       ],
+      // Playwright turns the back-forward cache off. Users have it on, and
+      // a page restored from it must still reach the wallet.
+      ignoreDefaultArgs: ["--disable-back-forward-cache"],
     },
   );
   let extensionId: string;
@@ -112,6 +119,13 @@ async function launchChromium(): Promise<WalletBrowser> {
     bodyText: () => page.locator("body").innerText(),
     reload: async () => {
       await page.reload();
+    },
+    navigate: async (url) => {
+      await page.goto(url);
+    },
+    back: async () => {
+      // A page restored from the back-forward cache fires no load event.
+      await page.goBack({ waitUntil: "commit" });
     },
     close: () => page.close(),
     isClosed: async () => page.isClosed(),
@@ -289,6 +303,14 @@ async function launchFirefox(): Promise<WalletBrowser> {
       async reload() {
         await focus();
         await driver.navigate().refresh();
+      },
+      async navigate(url) {
+        await focus();
+        await driver.navigate().to(url);
+      },
+      async back() {
+        await focus();
+        await driver.navigate().back();
       },
       async close() {
         await focus();

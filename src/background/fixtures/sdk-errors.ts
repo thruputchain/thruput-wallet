@@ -1,5 +1,6 @@
 import {
   NativeRpcErrorCode,
+  sha256Hash,
   ThruputError,
   type NativeRpcErrorContext,
   type TransactionFacts,
@@ -51,5 +52,16 @@ export function historyUnavailable(
       data,
       raw: { code, message, data },
     } satisfies NativeRpcErrorContext,
+  });
+}
+
+/** A send that the client never dispatched: the bytes did not leave. */
+export function notDispatched(hash: Uint8Array) {
+  return new ThruputError("transactionNotSubmitted", "not sent", {
+    transaction: {
+      hash: sha256Hash(hash),
+      outcome: "notSubmitted",
+      reason: "notDispatched",
+    },
   });
 }
