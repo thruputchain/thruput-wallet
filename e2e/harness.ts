@@ -150,13 +150,11 @@ export interface WalletSetup extends Environment {
  * Start a node, the dapp server and a browser with the wallet installed. The
  * wallet is new: onboarding shows in its tab.
  */
-export async function startEnvironment(
-  browserName: string,
-): Promise<Environment> {
+export async function startEnvironment(): Promise<Environment> {
   const started = await Promise.allSettled([
     startNode(),
     serveDapp(),
-    launch(browserName),
+    launch(),
   ]);
   const [scenario, dapp, browser] = started.map((result) =>
     result.status === "fulfilled" ? result.value : undefined,
@@ -195,8 +193,8 @@ export async function startEnvironment(
  * Start the environment, then set up the wallet with wallet operations: a
  * new wallet on the local node's network.
  */
-export async function startWallet(browserName: string): Promise<WalletSetup> {
-  const environment = await startEnvironment(browserName);
+export async function startWallet(): Promise<WalletSetup> {
+  const environment = await startEnvironment();
   try {
     const { wallet, scenario } = environment;
     const { mnemonic } = await callWallet(wallet, "generateMnemonic");

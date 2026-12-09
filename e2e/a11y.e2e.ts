@@ -15,8 +15,6 @@ import {
 } from "./harness";
 import { permitWallet, specMethod } from "./permit";
 
-const BROWSER = process.env.E2E_BROWSER ?? "chromium";
-
 /** The rules of WCAG 2.1, levels A and AA. */
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
@@ -43,27 +41,23 @@ function check(page: Page) {
   );
 }
 
-/**
- * Check a screen with axe, in both color schemes where the browser can
- * switch them. Chromium can; Firefox checks its default scheme.
- */
+/** Check a screen with axe, in both color schemes. */
 async function audit(page: Page, screen: string) {
-  const schemes = page.colorScheme ? (["light", "dark"] as const) : [null];
-  for (const scheme of schemes) {
-    if (scheme) await page.colorScheme!(scheme);
+  for (const scheme of ["light", "dark"] as const) {
+    await page.colorScheme(scheme);
     const { violations, passes } = await check(page);
-    const label = `${screen} (${scheme ?? "default"})`;
+    const label = `${screen} (${scheme})`;
     expect(violations, label).toEqual([]);
     expect(passes, label).toBeGreaterThan(0);
   }
 }
 
 /** The wallet's main screens and its approval windows, checked with axe. */
-describe(`accessibility (${BROWSER})`, () => {
+describe("accessibility", () => {
   let setup: WalletSetup;
 
   beforeAll(async () => {
-    setup = await startWallet(BROWSER);
+    setup = await startWallet();
     // The wallet page opened before the wallet existed. Load it again.
     await setup.wallet.reload();
   });

@@ -22,27 +22,9 @@ export default defineConfig({
   imports: false,
   modules: ["@wxt-dev/module-react"],
   vite: () => ({ plugins: [tailwindcss()] }),
-  targetBrowsers: ["chrome", "firefox"],
-  // The Firefox sources zip must rebuild the same extension, so it keeps the
-  // Node version and npm settings, and nothing local or generated.
-  zip: {
-    dotSources: true,
-    excludeSources: [
-      // In a git worktree, .git is a file.
-      ".git",
-      ".git/**",
-      ".github/**",
-      ".wxt/**",
-      ".output/**",
-      ".env*",
-      "web-ext-artifacts/**",
-      // The built test dapp, which the e2e tests make.
-      "e2e/dapp/dist/**",
-    ],
-  },
-  // Firefox defaults to MV2 in WXT. Build MV3 for both browsers.
+  targetBrowsers: ["chrome"],
   manifestVersion: 3,
-  manifest: ({ browser, command }) => ({
+  manifest: ({ command }) => ({
     name: "Thruput Wallet",
     description:
       "The Thruput wallet. Hold your keys, connect to Thruput apps, and approve every transaction.",
@@ -55,15 +37,6 @@ export default defineConfig({
       extension_pages:
         command === "serve" ? devContentSecurityPolicy : contentSecurityPolicy,
     },
-    ...(browser === "chrome" && { minimum_chrome_version: "120" }),
-    ...(browser === "firefox" && {
-      browser_specific_settings: {
-        gecko: {
-          id: "wallet@thruput.network",
-          strict_min_version: "128.0",
-          data_collection_permissions: { required: ["none"] },
-        },
-      },
-    }),
+    minimum_chrome_version: "120",
   }),
 });

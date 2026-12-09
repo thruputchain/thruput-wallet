@@ -43,10 +43,6 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [chrome, firefox]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,25 +52,18 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: npx wxt build -b ${{ matrix.browser }}
-      - if: matrix.browser == 'firefox'
-        run: npm run lint:firefox
-      # The artifact unzips to a folder that Chrome can load unpacked, or
-      # that Firefox can load as a temporary add-on (select manifest.json).
+      - run: npm run build
+      # The artifact unzips to a folder that Chrome can load unpacked.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: thruput-wallet-${{ matrix.browser }}-${{ github.sha }}
-          path: .output/${{ matrix.browser }}-mv3/
+          name: thruput-wallet-chrome-${{ github.sha }}
+          path: .output/chrome-mv3/
           if-no-files-found: error
           retention-days: 14
 
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [chromium, firefox]
     env:
       THRUPUT_CLI_VERSION: 0.49.1
     steps:
@@ -109,13 +98,7 @@ jobs:
         run: thruput toolchain install
 
       - name: Install Chromium
-        if: matrix.browser == 'chromium'
         run: npx playwright install --with-deps chromium
-      - name: Check Firefox and geckodriver
-        if: matrix.browser == 'firefox'
-        run: firefox --version && geckodriver --version | head -1
 
       - run: npm run e2e:build
       - run: npm run e2e
-        env:
-          E2E_BROWSER: ${{ matrix.browser }}

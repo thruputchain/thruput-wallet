@@ -20,7 +20,6 @@ import {
 } from "./harness";
 import { nativePermit } from "./permit";
 
-const BROWSER = process.env.E2E_BROWSER ?? "chromium";
 const SIGN_TITLE = "Sign for 127.0.0.1";
 
 /**
@@ -28,13 +27,13 @@ const SIGN_TITLE = "Sign for 127.0.0.1";
  * order and share one connected dapp. The two that the user turns down come
  * last: after two, the wallet stops the site from asking for a minute.
  */
-describe(`sign and submit (${BROWSER})`, () => {
+describe("sign and submit", () => {
   let setup: WalletSetup;
   let client: WalletSetup["scenario"]["client"];
   let dapp: Page;
 
   beforeAll(async () => {
-    setup = await startWallet(BROWSER);
+    setup = await startWallet();
     client = setup.scenario.client;
     dapp = await openDapp(setup);
     await connect();

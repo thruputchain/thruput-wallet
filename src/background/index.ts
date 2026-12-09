@@ -180,7 +180,7 @@ export function startBackground() {
         error: serializeError(error),
       }))
       .then(sendResponse);
-    // Keep the channel open for the async reply. This works in Chrome and Firefox.
+    // Keep the channel open for the async reply.
     return true;
   });
 
@@ -216,14 +216,13 @@ export function startBackground() {
   };
 }
 
-/** Content scripts must not read wallet storage. Not every browser supports this. */
+/** Content scripts must not read wallet storage. */
 async function restrictStorageToExtensionPages() {
   for (const area of [browser.storage.local, browser.storage.session]) {
     try {
       await area.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" });
     } catch {
-      // Firefox does not support access levels. Its content scripts cannot
-      // read `storage.session`, and our content scripts never read storage.
+      // Best effort: our content scripts never read storage.
     }
   }
 }
