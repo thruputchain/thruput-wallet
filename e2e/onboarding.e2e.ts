@@ -9,21 +9,19 @@ import {
   type Environment,
 } from "./harness";
 
-const BROWSER = process.env.E2E_BROWSER ?? "chromium";
-
 /**
  * Onboarding through the UI, as a user does it: create a wallet, lock and
  * unlock it, then reset it and restore the same phrase. The other tests set
  * up their wallet with wallet operations instead.
  */
-describe(`onboarding (${BROWSER})`, () => {
+describe("onboarding", () => {
   let environment: Environment;
   let wallet: Page;
   let words: string[];
   let address: string;
 
   beforeAll(async () => {
-    environment = await startEnvironment(BROWSER);
+    environment = await startEnvironment();
     wallet = environment.wallet;
   });
 

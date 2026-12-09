@@ -1,11 +1,9 @@
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type BrowserContext, type Page as PwPage } from "playwright";
-import { Builder, By, until, type WebDriver } from "selenium-webdriver";
-import firefox from "selenium-webdriver/firefox.js";
 
-/** One page or window, in either browser. */
+/** One page or window. */
 export interface Page {
   url(): Promise<string>;
   /** Run the body of an async function in the page, and return its result. */
@@ -30,19 +28,15 @@ export interface Page {
   /** Close the page, as the user would. */
   close(): Promise<void>;
   isClosed(): Promise<boolean>;
-  /**
-   * Show the page in a light or dark color scheme. Only Chromium can switch
-   * a running page; Firefox keeps its default scheme.
-   */
-  colorScheme?(scheme: "light" | "dark"): Promise<void>;
+  /** Show the page in a light or dark color scheme. */
+  colorScheme(scheme: "light" | "dark"): Promise<void>;
 }
 
 /** A browser with the wallet extension installed. */
 export interface WalletBrowser {
-  name: "chromium" | "firefox";
   /**
    * The wallet tab that the extension opens on install. Tests call wallet
-   * operations from it. Firefox's WebDriver cannot open extension URLs.
+   * operations from it.
    */
   walletPage(): Promise<Page>;
   open(url: string): Promise<Page>;
@@ -53,15 +47,11 @@ export interface WalletBrowser {
 
 const ROOT = join(import.meta.dirname, "..");
 
-export function launch(name: string | undefined): Promise<WalletBrowser> {
-  if (name === "firefox") return launchFirefox();
-  return launchChromium();
-}
-
 /** Run a script in the page, with the result as a JSON string. */
 const wrap = (body: string) => `(async () => { ${body} })()`;
 
-async function launchChromium(): Promise<WalletBrowser> {
+/** Start Chromium with the built extension in a new, empty profile. */
+export async function launch(): Promise<WalletBrowser> {
   const extension = join(ROOT, ".output/chrome-mv3");
   const profile = mkdtempSync(join(tmpdir(), "thruput-wallet-chromium-"));
   const context: BrowserContext = await chromium.launchPersistentContext(
@@ -150,7 +140,6 @@ async function launchChromium(): Promise<WalletBrowser> {
   }
 
   return {
-    name: "chromium",
     walletPage: () =>
       waitForPage(`chrome-extension://${extensionId}/popup.html`),
     async open(url) {
@@ -164,200 +153,4 @@ async function launchChromium(): Promise<WalletBrowser> {
       rmSync(profile, { recursive: true, force: true });
     },
   };
-}
-
-/** How long Firefox actions wait for an element to appear. */
-const ELEMENT_TIMEOUT_MS = 10_000;
-
-/** A fixed internal UUID, so that extension URLs are known in advance. */
-const FIREFOX_UUID = "5f0f2b6e-6d5b-4c7e-9a52-1b0f8f3c2a10";
-const GECKO_ID = "wallet@thruput.network";
-
-async function launchFirefox(): Promise<WalletBrowser> {
-  // Firefox treats extension pages as privileged, and its WebDriver refuses
-  // to touch them unless system access is on. This affects only the
-  // throwaway test profile.
-  process.env.MOZ_REMOTE_ALLOW_SYSTEM_ACCESS = "1";
-  // Find the package first, so a missing build never starts Firefox.
-  const addon = firefoxPackage();
-  const options = new firefox.Options()
-    .addArguments("-headless")
-    .setPreference(
-      "extensions.webextensions.uuids",
-      JSON.stringify({ [GECKO_ID]: FIREFOX_UUID }),
-    );
-  const driver: WebDriver = await new Builder()
-    .forBrowser("firefox")
-    .setFirefoxOptions(options)
-    .setFirefoxService(
-      new firefox.ServiceBuilder().addArguments("--allow-system-access"),
-    )
-    .build();
-  try {
-    await (driver as unknown as firefox.Driver).installAddon(addon, true);
-  } catch (error) {
-    // The caller gets no browser to close, so close it here.
-    await driver.quit();
-    throw error;
-  }
-
-  // WebDriver acts on one window at a time: switch before each action.
-  const wrapWindow = (handle: string): Page => {
-    const focus = () => driver.switchTo().window(handle);
-    return {
-      url: async () => {
-        await focus();
-        return driver.getCurrentUrl();
-      },
-      async evaluate<T>(body: string) {
-        await focus();
-        const result = (await driver.executeAsyncScript(
-          `const done = arguments[arguments.length - 1];
-           ${wrap(body)}.then(
-             (value) => done({ value }),
-             (error) => done({ error: String(error) }),
-           );`,
-        )) as { value?: T; error?: string };
-        if (result.error) throw new Error(result.error);
-        return result.value as T;
-      },
-      async click(text) {
-        await focus();
-        // Wait for the button, as Playwright does: a page can still be
-        // rendering after a load or a reload.
-        const button = await driver.wait(
-          until.elementLocated(
-            // Icon buttons have only an accessible name.
-            By.xpath(
-              `//button[normalize-space()='${text}' or @aria-label='${text}']`,
-            ),
-          ),
-          ELEMENT_TIMEOUT_MS,
-        );
-        // Bring it to the middle of the view: a sticky bar can cover the
-        // bottom edge, where WebDriver scrolls by default.
-        await driver.executeScript(
-          "arguments[0].scrollIntoView({ block: 'center' });",
-          button,
-        );
-        await button.click();
-      },
-      async fill(label, value) {
-        await focus();
-        const element = await driver.wait(
-          until.elementLocated(
-            By.xpath(`//label[normalize-space()='${label}']`),
-          ),
-          ELEMENT_TIMEOUT_MS,
-        );
-        const id = await element.getAttribute("for");
-        if (!id) throw new Error(`The label ${label} names no field`);
-        const field = driver.findElement(By.id(id));
-        await field.clear();
-        await field.sendKeys(value);
-      },
-      async check(label) {
-        await focus();
-        const element = await driver.wait(
-          until.elementLocated(
-            By.xpath(`//label[normalize-space()='${label}']`),
-          ),
-          ELEMENT_TIMEOUT_MS,
-        );
-        const id = await element.getAttribute("for");
-        if (!id) throw new Error(`The label ${label} names no field`);
-        const box = driver.findElement(By.id(id));
-        if (!(await box.isSelected())) await box.click();
-      },
-      async select(label, option) {
-        await focus();
-        const element = await driver.wait(
-          until.elementLocated(
-            By.xpath(`//label[normalize-space()='${label}']`),
-          ),
-          ELEMENT_TIMEOUT_MS,
-        );
-        const id = await element.getAttribute("for");
-        if (!id) throw new Error(`The label ${label} names no field`);
-        // The options can load after the field.
-        const choice = await driver.wait(
-          until.elementLocated(
-            By.xpath(
-              `//select[@id='${id}']/option[normalize-space()='${option}']`,
-            ),
-          ),
-          ELEMENT_TIMEOUT_MS,
-        );
-        await choice.click();
-      },
-      async text(testId) {
-        await focus();
-        return driver
-          .findElement(By.css(`[data-testid="${testId}"]`))
-          .getText();
-      },
-      async bodyText() {
-        await focus();
-        return driver.findElement(By.css("body")).getText();
-      },
-      async reload() {
-        await focus();
-        await driver.navigate().refresh();
-      },
-      async navigate(url) {
-        await focus();
-        await driver.navigate().to(url);
-      },
-      async back() {
-        await focus();
-        await driver.navigate().back();
-      },
-      async close() {
-        await focus();
-        await driver.close();
-      },
-      isClosed: async () =>
-        !(await driver.getAllWindowHandles()).includes(handle),
-    };
-  };
-
-  async function waitForPage(urlPart: string): Promise<Page> {
-    const deadline = Date.now() + 15_000;
-    while (Date.now() < deadline) {
-      for (const handle of await driver.getAllWindowHandles()) {
-        try {
-          await driver.switchTo().window(handle);
-          if ((await driver.getCurrentUrl()).includes(urlPart))
-            return wrapWindow(handle);
-        } catch {
-          // The window closed while we looked at it.
-        }
-      }
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
-    throw new Error(`No page with ${urlPart}`);
-  }
-
-  return {
-    name: "firefox",
-    walletPage: () => waitForPage(`moz-extension://${FIREFOX_UUID}/popup.html`),
-    async open(url) {
-      await driver.switchTo().newWindow("tab");
-      await driver.get(url);
-      return wrapWindow(await driver.getWindowHandle());
-    },
-    waitForPage,
-    close: () => driver.quit(),
-  };
-}
-
-/** The Firefox package that `wxt zip -b firefox` built. */
-function firefoxPackage(): string {
-  const output = join(ROOT, ".output");
-  const name = readdirSync(output).find((file) =>
-    file.endsWith("-firefox.zip"),
-  );
-  if (!name)
-    throw new Error("Build the Firefox package first: npm run e2e:build");
-  return join(output, name);
 }

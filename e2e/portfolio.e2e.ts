@@ -23,7 +23,6 @@ import {
 } from "./harness";
 import type { HistoryCursors, HistoryItem } from "@/shared/messages";
 
-const BROWSER = process.env.E2E_BROWSER ?? "chromium";
 const GAS = gasAmount(5_000_000n);
 
 /** A native transfer from an actor outside the wallet. */
@@ -34,12 +33,12 @@ const nativeTransfer = (receiver: ContractAddress, amount: bigint) =>
     args: { receiver, amount },
   });
 
-describe(`portfolio and sends (${BROWSER})`, () => {
+describe("portfolio and sends", () => {
   let setup: WalletSetup;
   let token: ContractAddress;
 
   beforeAll(async () => {
-    setup = await startWallet(BROWSER);
+    setup = await startWallet();
     // The wallet page opened before the wallet existed. Load it again.
     await setup.wallet.reload();
   });

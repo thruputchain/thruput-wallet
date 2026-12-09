@@ -11,13 +11,11 @@ import {
   type WalletSetup,
 } from "./harness";
 
-const BROWSER = process.env.E2E_BROWSER ?? "chromium";
-
-describe(`connect (${BROWSER})`, () => {
+describe("connect", () => {
   let setup: WalletSetup;
 
   beforeAll(async () => {
-    setup = await startWallet(BROWSER);
+    setup = await startWallet();
   });
 
   afterAll(() => setup?.stop());
@@ -68,17 +66,7 @@ describe(`connect (${BROWSER})`, () => {
       "the dapp to show again",
       { context: () => dapp.bodyText() },
     );
-    // Chromium restores the page from the cache, which this test is about.
-    // Firefox under WebDriver loads it again: a new page has no old port.
-    const restored = (await dapp.text("restored")) === "restored";
-    if (BROWSER === "chromium") expect(restored).toBe(true);
-    if (!restored) {
-      // Leave no connection for the next test, as Disconnect would.
-      await callWallet(setup.wallet, "revokeConnection", {
-        origin: new URL(setup.dappUrl).origin,
-      });
-      return;
-    }
+    expect(await dapp.text("restored")).toBe("restored");
     await waitForText(dapp, "status", "connected");
 
     // A new request gets its reply.

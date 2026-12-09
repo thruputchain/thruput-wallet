@@ -19,7 +19,6 @@ import {
 } from "./harness";
 import { permitWallet, specMethod } from "./permit";
 
-const BROWSER = process.env.E2E_BROWSER ?? "chromium";
 const GAS = gasAmount(2_000_000n);
 
 /**
@@ -27,12 +26,12 @@ const GAS = gasAmount(2_000_000n);
  * verifying contract's on-chain spec, and the contract accepts the
  * signature.
  */
-describe(`sign operations (${BROWSER})`, () => {
+describe("sign operations", () => {
   let setup: WalletSetup;
   let dapp: Page;
 
   beforeAll(async () => {
-    setup = await startWallet(BROWSER);
+    setup = await startWallet();
     dapp = await openDapp(setup);
     await dapp.click("Connect");
     await decide(await waitForApproval(setup.browser, "Connect to"), "Connect");
