@@ -59,8 +59,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Filter on the conclusion here: the API finds no runs when it
+          # gets both a commit and a status.
           passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml \
-            --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
+            --commit "$GITHUB_SHA" --json conclusion \
+            --jq '[.[] | select(.conclusion == "success")] | length')
           if [ "$passed" -lt 1 ]; then
             echo "::error::CI has not passed on $GITHUB_SHA. Wait for it, or fix it, then push the tag again."
             exit 1
