@@ -68,7 +68,7 @@ CI must have passed on the tagged commit. The release does not run the end-to-en
 
 Release only a plain version such as `1.2.3`; the workflow refuses others. The manifest's version takes only numbers, so it would drop a suffix such as `-rc.1`. If the `publish` job fails, re-run only that job.
 
-A tag runs the workflow of the commit it names, so the workflow's checks guard only against mistakes. Anyone with push access can release. To limit who can, add a tag ruleset for `v*`.
+A tag runs the workflow of the commit it names, so the workflow's checks guard only against mistakes. The repository's "protect release tags" ruleset decides who can release: only repository admins can create, move or delete a `v*` tag.
 
 ## License
 
