@@ -222,7 +222,8 @@ async function restrictStorageToExtensionPages() {
     try {
       await area.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" });
     } catch {
-      // Best effort: our content scripts never read storage.
+      // If the browser refuses an area, it keeps its default access. Our
+      // content scripts never read storage.
     }
   }
 }

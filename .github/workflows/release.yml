@@ -108,7 +108,7 @@ jobs:
           cat > notes.md <<EOF
           ## Install
 
-          **Chrome:** download \`thruput-wallet-$VERSION-chrome.zip\` and extract it to a folder that you keep. Open \`chrome://extensions\`, turn on **Developer mode**, click **Load unpacked**, and choose the folder. Chrome does not update it by itself. To upgrade, replace the files in the same folder with the next release, then click **Reload** on the extension. Do not remove the extension or load another folder: Chrome would treat it as a new extension, with an empty wallet. Keep your recovery phrase.
+          Download \`thruput-wallet-$VERSION-chrome.zip\` and extract it to a folder that you keep. Open \`chrome://extensions\`, turn on **Developer mode**, click **Load unpacked**, and choose the folder. Chrome does not update it by itself. To upgrade, replace the files in the same folder with the next release, then click **Reload** on the extension. Do not remove the extension or load another folder: Chrome would treat it as a new extension, with an empty wallet. Keep your recovery phrase.
 
           ## Checksums (SHA-256)
 
