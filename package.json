@@ -39,7 +39,7 @@
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@tailwindcss/vite": "4.3.5",
-    "@thruputchain/react": "0.15.0",
+    "@thruputchain/react": "file:vendor/react-gh-845.tgz",
     "@thruputchain/testkit": "0.5.0",
     "@types/node": "26.6.6",
     "@types/react": "19.3.0",
