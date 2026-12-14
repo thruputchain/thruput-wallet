@@ -334,5 +334,53 @@ describe("portfolio and sends", () => {
         ),
       "a fresh transfer for the second account",
     );
+    await wallet.click("Back");
+  });
+
+  it("keeps the hash and warning when the account changes during submission", async () => {
+    const { wallet, account } = setup;
+    await wallet.select("Account", account.name);
+    const recipient = toBase58(
+      setup.scenario.actor("recipient").account.address,
+    );
+    await review("Native token", recipient, "0.1");
+    await waitForText(wallet, "send-recipient", recipient);
+
+    // Send to the real node. Hold the reply at the UI boundary and simulate
+    // an uncertain outcome after the user switches accounts.
+    await wallet.evaluate(`
+      const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+      chrome.runtime.sendMessage = async (request) => {
+        const response = await send(request);
+        if (request.op !== "confirmSend" || !response.ok) return response;
+        chrome.runtime.sendMessage = send;
+        return new Promise(resolve => {
+          window.releaseSend = () => {
+            resolve({ ok: true, value: { ...response.value, confirmed: false } });
+            return response.value.hash;
+          };
+        });
+      };
+    `);
+    await wallet.click("Send");
+    await waitFor(
+      () => wallet.evaluate<boolean>("return !!window.releaseSend"),
+      "the background to submit the transfer",
+      { context: () => wallet.bodyText() },
+    );
+    await wallet.select("Account", "Second");
+    await waitFor(
+      () =>
+        wallet.evaluate<boolean>(
+          `return document.querySelector('[name=account]').selectedOptions[0].text === "Second"`,
+        ),
+      "the second account to be selected",
+    );
+    const hash = await wallet.evaluate<string>("return window.releaseSend()");
+    await waitForText(wallet, "sent-hash", hash);
+    expect(await wallet.bodyText()).toContain("Not confirmed");
+    await wallet.select("Account", account.name);
+    await waitForText(wallet, "sent-hash", hash);
+    await wallet.click("Done");
   });
 });

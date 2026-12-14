@@ -32,7 +32,6 @@ type View = "portfolio" | "send" | "receive" | "addToken";
 
 /** The selected account: what it holds, and ways to get more. */
 export function Home() {
-  const { network, selectedAccountId } = useLoadedState();
   const [view, setView] = useState<View>("portfolio");
   // After a sub-page, focus moves back to the account's title.
   const [returned, setReturned] = useState(false);
@@ -40,13 +39,7 @@ export function Home() {
     setReturned(true);
     setView("portfolio");
   };
-  if (view === "send")
-    return (
-      <Send
-        key={`${network.id}:${network.networkHash}:${selectedAccountId}`}
-        onBack={back}
-      />
-    );
+  if (view === "send") return <Send onBack={back} />;
   if (view === "receive") return <Receive onBack={back} />;
   if (view === "addToken") return <AddToken onBack={back} />;
   return <Holdings go={setView} focusTitle={returned} />;
