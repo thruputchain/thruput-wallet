@@ -27,7 +27,7 @@ import {
   type ContractSpec,
   type ContractTypeDef,
 } from "@thruputchain/client/contract";
-import { DefaultWallet, ERC20Spec } from "@thruputchain/client/contracts";
+import { DefaultWallet, TokenSpec } from "@thruputchain/client/contracts";
 import { MAX_DEFAULT_WALLET_CALLS } from "@thruputchain/client/provider";
 import type { AuthTokenNode } from "@thruputchain/protocol";
 import { WalletError } from "@/shared/errors";
@@ -70,12 +70,12 @@ const MAX_CACHED = 128;
 const selectorKey = (entrypoint: Iterable<number>) => [...entrypoint].join(",");
 
 /**
- * The ERC20 methods that move tokens, by selector, with the arguments that
+ * The Token methods that move tokens, by selector, with the arguments that
  * hold a token amount. Matching the selector, not the name, means only the
  * standard interface gets token formatting.
  */
 const AMOUNT_ARGUMENTS = new Map<string, Set<string>>();
-for (const entry of ERC20Spec.interfaces.filter((i) => i.name === "ERC20"))
+for (const entry of TokenSpec.interfaces.filter((i) => i.name === "Token"))
   for (const method of entry.methods) {
     const amounts = method.args
       .map((arg) => arg.name)
@@ -132,7 +132,7 @@ function known(
   };
 }
 
-const NATIVE_TOKEN_CONTRACT = known("builtin", ERC20Spec);
+const NATIVE_TOKEN_CONTRACT = known("builtin", TokenSpec);
 
 /** The preview of a transaction that the wallet cannot read at all. */
 const UNREADABLE: TransactionPreview = {
@@ -589,7 +589,7 @@ export function summaryOf(preview: TransactionPreview): string {
  * knows the token, such as "Send 1.5 tUSDC"; other calls name the method.
  */
 function describeCall(call: CallPreview): string {
-  if (call.method !== "ERC20.transfer") return call.method ?? "Transaction";
+  if (call.method !== "Token.transfer") return call.method ?? "Transaction";
   const amount = call.arguments.find((arg) => arg.name === "amount")?.value;
   // A known token's amount is a number and its symbol, such as "1.5 tUSDC".
   return amount && /^\d+(\.\d+)? \S/.test(amount)

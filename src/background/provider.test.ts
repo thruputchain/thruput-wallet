@@ -24,7 +24,7 @@ import {
 } from "@thruputchain/client";
 import type { describeSignedOperationRequest } from "@thruputchain/client/actions";
 import fc from "fast-check";
-import { DefaultWalletSpec, ERC20 } from "@thruputchain/client/contracts";
+import { DefaultWalletSpec, Token } from "@thruputchain/client/contracts";
 import {
   parseWalletCapabilities,
   parseWalletSession,
@@ -699,7 +699,7 @@ function unsignedTransaction(
   expiry = 100n,
 ) {
   const account = createPubkeyAccount({ signer: signerFor(index), nonce: 0n });
-  const transfer = ERC20.v0_1.transfer.call({
+  const transfer = Token.v0_1.transfer.call({
     address: NATIVE_TOKEN_ADDRESS,
     gasLimit: gasAmount(500_000n),
     args: { receiver: account.address, amount: 1n },
@@ -914,7 +914,7 @@ describe("signing", () => {
     const calls = Array.from(
       { length: 16 },
       () =>
-        ERC20.v0_1.transfer.call({
+        Token.v0_1.transfer.call({
           address: NATIVE_TOKEN_ADDRESS,
           gasLimit: gasAmount(100_000n),
           args: { receiver: account.address, amount: 1n },

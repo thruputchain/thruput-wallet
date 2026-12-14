@@ -1,3 +1,4 @@
+import { MetadataInit } from "./fixtures/token";
 import {
   addressFromBase58,
   addressToStrkey,
@@ -10,7 +11,7 @@ import {
   toBase58,
   type ContractAddress,
 } from "@thruputchain/client";
-import { ERC20, ERC20Metadata } from "@thruputchain/client/contracts";
+import { Token, TokenMint } from "@thruputchain/client/contracts";
 import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
 import { loadArtifacts } from "@thruputchain/testkit";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -27,7 +28,7 @@ const GAS = gasAmount(5_000_000n);
 
 /** A native transfer from an actor outside the wallet. */
 const nativeTransfer = (receiver: ContractAddress, amount: bigint) =>
-  ERC20.v0_1.transfer.call({
+  Token.v0_1.transfer.call({
     address: NATIVE_TOKEN_ADDRESS,
     gasLimit: GAS,
     args: { receiver, amount },
@@ -77,13 +78,13 @@ describe("portfolio and sends", () => {
 
   it("adds a token by its contract address, and shows its balance", async () => {
     const issuer = setup.scenario.actor("issuer");
-    const { erc20 } = await loadArtifacts({
-      erc20: new URL("./fixtures/erc20.rv32a", import.meta.url),
+    const { token: artifact } = await loadArtifacts({
+      token: new URL("./fixtures/token.rv32a", import.meta.url),
     });
-    const deployment = erc20.prepare(issuer.account.address);
+    const deployment = artifact.prepare(issuer.account.address);
     await issuer.deploy(deployment, {
       amount: parseUnits("1", 7),
-      initializer: ERC20Metadata.v0_1.initialize.call({
+      initializer: MetadataInit.v0_1.initialize.call({
         address: deployment.address,
         gasLimit: GAS,
         args: {
@@ -97,12 +98,12 @@ describe("portfolio and sends", () => {
     // A mint, then a transfer, in one transaction. The wallet gets only the
     // transfer, so the history shows it as received.
     await issuer.call([
-      ERC20.v0_1.mint.call({
+      TokenMint.v0_1.mint.call({
         address: deployment.address,
         gasLimit: GAS,
         args: { receiver: issuer.account.address, amount: 1_500_000n },
       }),
-      ERC20.v0_1.transfer.call({
+      Token.v0_1.transfer.call({
         address: deployment.address,
         gasLimit: GAS,
         args: {
@@ -167,7 +168,7 @@ describe("portfolio and sends", () => {
     block = 0n,
   ): Promise<bigint> {
     const { value } = await setup.scenario.view(
-      ERC20.v0_1.getBalanceOf.viewRequest({
+      Token.v0_1.getBalanceOf.viewRequest({
         address: token,
         args: { addr: owner },
       }),

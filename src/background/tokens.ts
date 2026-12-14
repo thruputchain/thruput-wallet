@@ -7,7 +7,7 @@ import {
   type CoreThruputClient,
 } from "@thruputchain/client";
 import { readViews } from "@thruputchain/client/actions";
-import { ERC20, ERC20Metadata } from "@thruputchain/client/contracts";
+import { Token, StandardToken } from "@thruputchain/client/contracts";
 import { WalletError } from "@/shared/errors";
 import type { WalletNetwork, WalletToken } from "@/shared/messages";
 import { NATIVE_TOKEN } from "@/shared/tokens";
@@ -82,9 +82,10 @@ export function createTokens({ store, networks }: TokensOptions) {
         client,
         {
           calls: [
-            ERC20Metadata.v0_1.symbol.viewRequest({ address }),
-            ERC20Metadata.v0_1.name.viewRequest({ address }),
-            ERC20Metadata.v0_1.decimals.viewRequest({ address }),
+            StandardToken.discoveryRequest(address),
+            StandardToken.symbol.viewRequest({ address }),
+            StandardToken.name.viewRequest({ address }),
+            StandardToken.decimals.viewRequest({ address }),
           ],
         },
         { signal: AbortSignal.timeout(READ_TIMEOUT_MS) },
@@ -95,7 +96,22 @@ export function createTokens({ store, networks }: TokensOptions) {
         "Could not read the token. Check the network and try again.",
       );
     }
-    const [symbol, name, decimals] = results;
+    const [discovery, symbol, name, decimals] = results;
+    if (
+      discovery.kind !== "return" ||
+      !StandardToken.isSupported(discovery.value)
+    ) {
+      throw new WalletError(
+        "invalidInput",
+        "This contract does not implement the standard token interfaces",
+      );
+    }
+    if (name.kind !== "return" || typeof name.value !== "string") {
+      throw new WalletError(
+        "invalidInput",
+        "This contract does not report a token name",
+      );
+    }
     const places =
       decimals.kind === "return" && typeof decimals.value === "bigint"
         ? Number(decimals.value)
@@ -122,7 +138,7 @@ export function createTokens({ store, networks }: TokensOptions) {
       );
     return {
       symbol: text,
-      name: shownName(name.kind === "return" ? name.value : null),
+      name: shownName(name.value),
       decimals: places,
     };
   }
@@ -228,7 +244,7 @@ export function createTokens({ store, networks }: TokensOptions) {
           client,
           {
             calls: batch.map((token) =>
-              ERC20.v0_1.getBalanceOf.viewRequest({
+              Token.v0_1.getBalanceOf.viewRequest({
                 address: addressFromBase58(token.address),
                 args: { addr: address },
               }),

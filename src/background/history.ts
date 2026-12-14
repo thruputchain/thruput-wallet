@@ -10,7 +10,7 @@ import {
   getContractEvents,
   readTransactionInput,
 } from "@thruputchain/client/actions";
-import { thruput_erc20_if } from "@thruputchain/client/contracts";
+import { thruput_token_if } from "@thruputchain/client/contracts";
 import {
   SENT_SOURCE,
   type HistoryCursors,
@@ -197,7 +197,7 @@ export function createHistory({ networks, tokens, previews }: HistoryOptions) {
           },
           async (cursor) => {
             const result = await getContractEvents(client, {
-              event: thruput_erc20_if.v0_1.events.TransferEvent,
+              event: thruput_token_if.v0_1.events.TransferEvent,
               addresses: [addressFromBase58(token.address)],
               topics: { to: owner },
               limit: PAGE_SIZE,

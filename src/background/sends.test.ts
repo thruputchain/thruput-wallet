@@ -218,6 +218,7 @@ describe("sends", () => {
     actions.readViews.mockResolvedValueOnce({
       stateBlockHeight: 1n,
       results: [
+        { kind: "return", value: [true, true] },
         { kind: "return", value: "tUSDC" },
         { kind: "return", value: "Test USDC" },
         { kind: "return", value: 6n },
@@ -340,6 +341,7 @@ describe("sends", () => {
     actions.readViews.mockResolvedValueOnce({
       stateBlockHeight: 1n,
       results: [
+        { kind: "return", value: [true, true] },
         { kind: "return", value: "tUSDC" },
         { kind: "return", value: "Test USDC" },
         { kind: "return", value: 6n },
@@ -356,6 +358,7 @@ describe("sends", () => {
     actions.readViews.mockResolvedValueOnce({
       stateBlockHeight: 1n,
       results: [
+        { kind: "return", value: [true, true] },
         { kind: "return", value: "tUSDC" },
         { kind: "return", value: "Test USDC" },
         { kind: "return", value: 6n },

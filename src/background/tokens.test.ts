@@ -5,7 +5,7 @@ import {
   toBase58,
   type CoreThruputClient,
 } from "@thruputchain/client";
-import { ERC20 } from "@thruputchain/client/contracts";
+import { Token } from "@thruputchain/client/contracts";
 import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeBrowser } from "wxt/testing/fake-browser";
@@ -27,7 +27,7 @@ const ok = (value: unknown) => ({ kind: "return", value });
 /** The error that the SDK's decoder throws for a balance it cannot read. */
 function undecodable(): unknown {
   try {
-    ERC20.v0_1.getBalanceOf.decodeReturn(new Uint8Array([1, 2, 3]));
+    Token.v0_1.getBalanceOf.decodeReturn(new Uint8Array([1, 2, 3]));
   } catch (error) {
     return error;
   }
@@ -43,7 +43,7 @@ beforeEach(() => {
   client.getBalance.mockReset().mockResolvedValue({ rawBalance: 25_000_000n });
   actions.readViews.mockReset().mockResolvedValue({
     stateBlockHeight: 1n,
-    results: [ok("tUSDC"), ok("Test USDC"), ok(6n)],
+    results: [ok([true, true]), ok("tUSDC"), ok("Test USDC"), ok(6n)],
   });
 });
 
@@ -66,6 +66,16 @@ async function start() {
 }
 
 describe("tokens", () => {
+  it("refuses a token that does not advertise metadata", async () => {
+    actions.readViews.mockResolvedValue({
+      stateBlockHeight: 1n,
+      results: [ok([true, false]), ok("T"), ok("Test"), ok(7n)],
+    });
+    const tokens = await start();
+    await expect(tokens.add(TOKEN)).rejects.toThrow("standard token");
+    expect(tokens.list()).toEqual([]);
+  });
+
   it("adds a token by Z StrKey or base58, with the metadata its contract reports", async () => {
     const tokens = await start();
     const added = await tokens.add(addressToStrkey(addressFromBase58(TOKEN)));
@@ -97,7 +107,10 @@ describe("tokens", () => {
     ["a symbol that draws as blank", [ok("\u2800\u3164"), ok("x"), ok(6n)]],
     ["too many decimals", [ok("X"), ok("x"), ok(31n)]],
   ])("refuses a contract with %s", async (_, results) => {
-    actions.readViews.mockResolvedValue({ stateBlockHeight: 1n, results });
+    actions.readViews.mockResolvedValue({
+      stateBlockHeight: 1n,
+      results: [ok([true, true]), ...results],
+    });
     const tokens = await start();
     await expect(tokens.add(TOKEN)).rejects.toThrow("symbol and decimals");
     expect(tokens.list()).toEqual([]);
@@ -106,7 +119,7 @@ describe("tokens", () => {
   it("refuses a symbol that claims to be the native token", async () => {
     actions.readViews.mockResolvedValue({
       stateBlockHeight: 1n,
-      results: [ok("Native Token"), ok("x"), ok(7n)],
+      results: [ok([true, true]), ok("Native Token"), ok("x"), ok(7n)],
     });
     const tokens = await start();
     await expect(tokens.add(TOKEN)).rejects.toThrow("native token");
@@ -115,7 +128,7 @@ describe("tokens", () => {
   it("cuts metadata at whole characters", async () => {
     actions.readViews.mockResolvedValue({
       stateBlockHeight: 1n,
-      results: [ok("😀".repeat(20)), ok("x"), ok(2n)],
+      results: [ok([true, true]), ok("😀".repeat(20)), ok("x"), ok(2n)],
     });
     const tokens = await start();
     expect((await tokens.add(TOKEN)).symbol).toBe("😀".repeat(16));
@@ -134,7 +147,12 @@ describe("tokens", () => {
   it("cleans and shortens the metadata it shows", async () => {
     actions.readViews.mockResolvedValue({
       stateBlockHeight: 1n,
-      results: [ok("A‮BCDEFGHIJKLMNOPQRS"), ok("N\nX"), ok(2n)],
+      results: [
+        ok([true, true]),
+        ok("A‮BCDEFGHIJKLMNOPQRS"),
+        ok("N\nX"),
+        ok(2n),
+      ],
     });
     const tokens = await start();
     const added = await tokens.add(TOKEN);

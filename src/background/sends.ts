@@ -14,7 +14,7 @@ import {
   type Transaction,
 } from "@thruputchain/client";
 import { readViews } from "@thruputchain/client/actions";
-import { ERC20 } from "@thruputchain/client/contracts";
+import { Token } from "@thruputchain/client/contracts";
 import { serializeTransaction } from "@thruputchain/client/transaction";
 import { WalletError } from "@/shared/errors";
 import type {
@@ -41,7 +41,7 @@ import {
 /**
  * The DefaultWallet's own work in a transfer, added to the call's budget.
  * Measured on a local node (hog-devnode 0.1.37): the whole transaction used
- * about 41,000 gas for a native transfer and 44,000 for the example ERC20,
+ * about 41,000 gas for a native transfer and 44,000 for the example Token,
  * for new and existing recipients alike.
  */
 const WALLET_OVERHEAD = gasAmount(200_000n);
@@ -56,7 +56,7 @@ function limits(call: bigint) {
 
 /**
  * Compute limits for the wallet's own transfers. Other tokens can do more
- * work than the example ERC20, so the margins are wide. A limit costs
+ * work than the example Token, so the margins are wide. A limit costs
  * nothing: it only reserves free balance while the transaction waits.
  */
 export const SEND_LIMITS = {
@@ -169,7 +169,7 @@ export function createSends({
           ? (await client.getBalance({ address: owner })).rawBalance
           : await readViews(client, {
               calls: [
-                ERC20.v0_1.getBalanceOf.viewRequest({
+                Token.v0_1.getBalanceOf.viewRequest({
                   address: tokenAddress,
                   args: { addr: owner },
                 }),
@@ -241,7 +241,7 @@ export function createSends({
           );
       }
 
-      const transfer = ERC20.v0_1.transfer.invocation(
+      const transfer = Token.v0_1.transfer.invocation(
         tokenAddress,
         budget.call,
         { receiver: recipient, amount },

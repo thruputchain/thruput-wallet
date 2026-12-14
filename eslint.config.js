@@ -5,7 +5,7 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  { ignores: [".output/", ".wxt/", "e2e/dapp/dist/"] },
+  { ignores: [".output/", ".wxt/", "e2e/dapp/dist/", "e2e/fixtures/token.ts"] },
   js.configs.recommended,
   tseslint.configs.recommended,
   reactHooks.configs.flat.recommended,

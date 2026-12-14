@@ -10,7 +10,7 @@ import {
  */
 export const NATIVE_DECIMALS = kNativeTokenDivisibility.toString().length - 1;
 
-/** The native token has no symbol. Amounts show with this unit. */
+/** Display unit until the network confirms its native symbol. */
 export const NATIVE_SYMBOL = "native tokens";
 
 /** The native token's contract address, base58. */

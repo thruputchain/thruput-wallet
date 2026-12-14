@@ -17,7 +17,7 @@ import {
   type ContractAddress,
   type CoreThruputClient,
 } from "@thruputchain/client";
-import { ERC20 } from "@thruputchain/client/contracts";
+import { Token } from "@thruputchain/client/contracts";
 import {
   createTransaction,
   serializeSignedTransaction,
@@ -48,7 +48,7 @@ let nonce = 0n;
 async function signed(expiry = 100n) {
   const transaction = createTransaction({
     invocation: defaultWalletAdapter.createRootInvocation(account.address, {
-      invocation: ERC20.v0_1.transfer.invocation(
+      invocation: Token.v0_1.transfer.invocation(
         NATIVE_TOKEN_ADDRESS,
         gasAmount(500_000n),
         { receiver: account.address, amount: 1n },
@@ -185,7 +185,7 @@ const entry = (signedTransaction: string, networkId = "local") => ({
   networkHash: HASH,
   account: toBase58(account.address),
   origin: "https://app.example",
-  summary: "ERC20.transfer",
+  summary: "Token.transfer",
   signedTransaction,
 });
 
@@ -201,7 +201,7 @@ describe("transactions", () => {
       expect.objectContaining({
         hash,
         state: "pending",
-        summary: "ERC20.transfer",
+        summary: "Token.transfer",
         resendable: false,
       }),
     ]);

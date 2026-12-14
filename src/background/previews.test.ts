@@ -31,8 +31,8 @@ import {
 import {
   DefaultWallet,
   DefaultWalletSpec,
-  ERC20,
-  ERC20Spec,
+  Token,
+  TokenSpec,
   SignedOpSpec,
 } from "@thruputchain/client/contracts";
 import { createTransaction } from "@thruputchain/client/transaction";
@@ -120,7 +120,7 @@ beforeEach(() => {
       toBase58(VOTING_ADDRESS),
       { kind: "spec", schemaVersion: 2, spec: votingSpec },
     ],
-    [toBase58(TOKEN), { kind: "spec", schemaVersion: 2, spec: ERC20Spec }],
+    [toBase58(TOKEN), { kind: "spec", schemaVersion: 2, spec: TokenSpec }],
     [
       toBase58(PERMIT_ADDRESS),
       { kind: "spec", schemaVersion: 2, spec: permitSpec },
@@ -421,7 +421,7 @@ describe("previews", () => {
   it("decodes native token transfers with the built-in interface, and names known addresses", async () => {
     const preview = await setup().describe(
       transaction([
-        ERC20.v0_1.transfer.invocation(NATIVE_TOKEN_ADDRESS, G, {
+        Token.v0_1.transfer.invocation(NATIVE_TOKEN_ADDRESS, G, {
           receiver: ME,
           amount: 25_000_000n,
         }),
@@ -430,7 +430,7 @@ describe("previews", () => {
     expect(preview.calls[0]).toMatchObject({
       contractName: "Native token",
       source: "builtin",
-      method: "ERC20.transfer",
+      method: "Token.transfer",
       arguments: [
         { name: "receiver", value: `${shown(ME)} (Main)` },
         { name: "amount", value: "2.5 native tokens" },
@@ -446,7 +446,7 @@ describe("previews", () => {
   it("writes addresses in decoded values in Stellar mode, and keeps fields base58", async () => {
     const preview = await setup({ showAddress: addressToStrkey }).describe(
       transaction([
-        ERC20.v0_1.transfer.invocation(NATIVE_TOKEN_ADDRESS, G, {
+        Token.v0_1.transfer.invocation(NATIVE_TOKEN_ADDRESS, G, {
           receiver: ME,
           amount: 25_000_000n,
         }),
@@ -467,7 +467,7 @@ describe("previews", () => {
       tracked: [{ address: toBase58(TOKEN), symbol: "tUSDC", name: null }],
     }).describe(
       transaction([
-        ERC20.v0_1.adjustAllowance.invocation(TOKEN, G, {
+        Token.v0_1.adjustAllowance.invocation(TOKEN, G, {
           spender: VOTING_ADDRESS,
           difference: 2_500_000n,
         }),
@@ -488,7 +488,7 @@ describe("previews", () => {
       ],
     }).describe(
       transaction([
-        ERC20.v0_1.transfer.invocation(TOKEN, G, { receiver: ME, amount: 5n }),
+        Token.v0_1.transfer.invocation(TOKEN, G, { receiver: ME, amount: 5n }),
       ]),
     );
     expect(preview.calls[0]).toMatchObject({
@@ -509,7 +509,7 @@ describe("previews", () => {
     });
     const preview = await setup().describe(
       transaction([
-        ERC20.v0_1.transfer.invocation(TOKEN, G, { receiver: ME, amount: 5n }),
+        Token.v0_1.transfer.invocation(TOKEN, G, { receiver: ME, amount: 5n }),
       ]),
     );
     expect(preview.calls[0]!.arguments[1]).toEqual({
@@ -697,17 +697,17 @@ describe("previews", () => {
 
   it("finds a method's arguments in any interface entry of the spec", async () => {
     // A spec can split one interface into two entries with the same name.
-    const [erc20, ...rest] = ERC20Spec.interfaces;
+    const [token, ...rest] = TokenSpec.interfaces;
     const split = {
-      ...ERC20Spec,
+      ...TokenSpec,
       interfaces: [
         {
-          ...erc20!,
-          methods: erc20!.methods.filter((m) => m.name !== "transfer"),
+          ...token!,
+          methods: token!.methods.filter((m) => m.name !== "transfer"),
         },
         {
-          ...erc20!,
-          methods: erc20!.methods.filter((m) => m.name === "transfer"),
+          ...token!,
+          methods: token!.methods.filter((m) => m.name === "transfer"),
         },
         ...rest,
       ],
@@ -719,7 +719,7 @@ describe("previews", () => {
     });
     const preview = await setup().describe(
       transaction([
-        ERC20.v0_1.transfer.invocation(TOKEN, G, { receiver: ME, amount: 5n }),
+        Token.v0_1.transfer.invocation(TOKEN, G, { receiver: ME, amount: 5n }),
       ]),
     );
     expect(
@@ -882,7 +882,7 @@ describe("previews", () => {
           contract: "Z",
           contractName: null,
           source: "builtin" as const,
-          method: "ERC20.transfer",
+          method: "Token.transfer",
           arguments: [
             { name: "receiver", value: "Z…" },
             { name: "amount", value: amount },
@@ -902,9 +902,9 @@ describe("previews", () => {
     });
     expect(summaryOf(call("2.5 native tokens"))).toBe("Send 2.5 native tokens");
     // An unknown token has no symbol: the summary names the method.
-    expect(summaryOf(call("5"))).toBe("ERC20.transfer");
+    expect(summaryOf(call("5"))).toBe("Token.transfer");
     // A contract's own spec can give amount another type.
-    expect(summaryOf(call('"1000 tUSDC"'))).toBe("ERC20.transfer");
+    expect(summaryOf(call('"1000 tUSDC"'))).toBe("Token.transfer");
   });
 
   it("shows the grants that a wallet call mints, and the tokens each call gets", async () => {

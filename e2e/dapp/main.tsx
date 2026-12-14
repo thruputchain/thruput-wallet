@@ -18,8 +18,8 @@ import {
 } from "@thruputchain/client";
 import {
   DefaultWallet,
-  ERC20,
-  ERC20Permit,
+  Token,
+  TokenPermit,
 } from "@thruputchain/client/contracts";
 import {
   MAX_DEFAULT_WALLET_CALLS,
@@ -52,7 +52,7 @@ const PENDING_KEY = "thruput:pending";
 
 /** A typed transfer of one base unit of the native token to the account itself. */
 function selfTransfer(address: string) {
-  return ERC20.v0_1.transfer.call({
+  return Token.v0_1.transfer.call({
     address: NATIVE_TOKEN_ADDRESS,
     gasLimit: TRANSFER_GAS,
     args: { receiver: addressFromBase58(address), amount: 1n },
@@ -196,7 +196,7 @@ function App() {
     run(async () => {
       const { walletClient, address } = connected();
       const spender = addressFromBase58(address);
-      const spend = ERC20Permit.v0_1.transferFromSigned.call({
+      const spend = TokenPermit.v0_1.transferFromSigned.call({
         address: NATIVE_TOKEN_ADDRESS,
         gasLimit: TRANSFER_GAS,
         args: {
@@ -390,12 +390,12 @@ function App() {
       return "signed";
     });
 
-  /** Deploy the example ERC20 contract from the account. */
+  /** Deploy the example Token contract from the account. */
   const deploy = () =>
     run(async () => {
       const { walletClient, address } = connected();
       const artifact = await fetch(
-        new URL("../fixtures/erc20.rv32a", import.meta.url),
+        new URL("../fixtures/token.rv32a", import.meta.url),
       ).then((response) => response.arrayBuffer());
       const deployment = prepareContractDeployment({
         deployer: addressFromBase58(address),

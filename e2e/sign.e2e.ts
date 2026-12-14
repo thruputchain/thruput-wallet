@@ -80,7 +80,7 @@ describe("sign and submit", () => {
     const approval = await requestSignature();
     const text = await approval.bodyText();
     // The preview decodes the native transfer with the built-in interface.
-    expect(text).toContain("ERC20.transfer");
+    expect(text).toContain("Token.transfer");
     expect(text).toContain("Native token");
     expect(text).toContain("0.0000001 native tokens");
     expect(text).toContain("Compute limit");
@@ -161,7 +161,7 @@ describe("sign and submit", () => {
     const approval = await requestSignature("Execute calls");
     // The review shows every call.
     const text = await approval.bodyText();
-    expect(text.split("ERC20.transfer").length - 1).toBe(16);
+    expect(text.split("Token.transfer").length - 1).toBe(16);
     await decide(approval, "Sign");
     const result = await executed(60_000);
     const [hash, results] = result.split(" with ");
