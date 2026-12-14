@@ -63,7 +63,8 @@ describe("background wiring", () => {
   it.each([
     ["listTransactions", undefined],
     ["listConnections", undefined],
-    ["stopTransaction", { hash: "x" }],
+    ["stopTransaction", { networkId: "local", networkHash: "x", hash: "x" }],
+    ["resendTransaction", { networkId: "local", networkHash: "x", hash: "x" }],
     ["clearTransactions", { account: "x" }],
   ] as const)("refuses %s while the wallet is locked", async (op, input) => {
     const background = await started();

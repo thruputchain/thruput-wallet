@@ -179,17 +179,17 @@ export function createHandlers({
       requireUnlocked();
       return transactions.list(networks.selected().id);
     },
-    resendTransaction: async ({ hash }) => {
+    resendTransaction: async (id) => {
       // A broadcast needs an unlocked session, as approvals do. A lock while
       // the wallet connects stops it.
       requireUnlocked();
       const started = session.epoch();
-      await transactions.resend(hash, () => session.assertEpoch(started));
+      await transactions.resend(id, () => session.assertEpoch(started));
       return null;
     },
-    stopTransaction: async ({ hash }) => {
+    stopTransaction: async (id) => {
       requireUnlocked();
-      await transactions.stop(hash);
+      await transactions.stop(id);
       return null;
     },
     clearTransactions: async ({ account }) => {

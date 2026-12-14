@@ -3,7 +3,7 @@ import {
   addressToStrkey,
   deserializeSignedTransaction,
   hashFromBase58,
-  hashSignedTransaction,
+  hashTransaction,
   toBase58,
   type CoreThruputClient,
 } from "@thruputchain/client";
@@ -54,8 +54,8 @@ function fakeNode() {
       }),
       sendTransaction: vi.fn(
         async ({ signedTransaction }: { signedTransaction: Uint8Array }) => {
-          const hash = hashSignedTransaction(
-            deserializeSignedTransaction(signedTransaction),
+          const hash = hashTransaction(
+            deserializeSignedTransaction(signedTransaction).tx,
           );
           node.sent.push(toBase58(hash));
           return { admission: "accepted", transactionHash: hash };
@@ -293,9 +293,11 @@ describe("sends", () => {
   });
 
   it("does not send when the record cannot be saved", async () => {
-    const { sends, transactions } = await start();
+    const { sends } = await start();
     const prepared = await sends.prepare(native("1"));
-    vi.spyOn(transactions, "add").mockRejectedValueOnce(new Error("disk full"));
+    vi.spyOn(fakeBrowser.storage.local, "set").mockRejectedValueOnce(
+      new Error("disk full"),
+    );
     await expect(sends.confirm(prepared.id)).rejects.toThrow("could not save");
     expect(node.sent).toEqual([]);
   });

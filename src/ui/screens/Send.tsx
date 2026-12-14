@@ -26,6 +26,30 @@ interface Draft {
 
 /** Send the native token or a tracked token: enter, review, then send. */
 export function Send({ onBack }: { onBack: () => void }) {
+  const { network, selectedAccountId } = useLoadedState();
+  const selection = `${network.id}:${network.networkHash}:${selectedAccountId}`;
+  // A selection change resets an editable draft. Once the user sends, keep
+  // the original review and its result until they leave or go back.
+  const [submittedFrom, setSubmittedFrom] = useState<string | null>(null);
+  return (
+    <SendDraft
+      key={submittedFrom ?? selection}
+      onSubmit={() => setSubmittedFrom(selection)}
+      onEdit={() => setSubmittedFrom(null)}
+      onBack={onBack}
+    />
+  );
+}
+
+function SendDraft({
+  onSubmit,
+  onEdit,
+  onBack,
+}: {
+  onSubmit: () => void;
+  onEdit: () => void;
+  onBack: () => void;
+}) {
   // The draft lives here, so going back from the review keeps it.
   const [draft, setDraft] = useState<Draft>({
     token: NATIVE,
@@ -33,14 +57,16 @@ export function Send({ onBack }: { onBack: () => void }) {
     amount: "",
   });
   const [prepared, setPrepared] = useState<PreparedSend | null>(null);
-  const [sent, setSent] = useState<SendResult | null>(null);
-  if (sent) return <Sent result={sent} onDone={onBack} />;
   if (prepared)
     return (
       <Review
         prepared={prepared}
-        onBack={() => setPrepared(null)}
-        onSent={setSent}
+        onBack={() => {
+          onEdit();
+          setPrepared(null);
+        }}
+        onSubmit={onSubmit}
+        onDone={onBack}
       />
     );
   return (
@@ -69,19 +95,18 @@ function SendForm({
   const prepare = useWalletAction("prepareSend");
   const portfolio = usePortfolio();
   const tokens = portfolio.data?.tokens ?? [];
-  // A token from another network or account is not on offer here.
-  const token =
-    draft.token === NATIVE ||
-    tokens.some((entry) => entry.address === draft.token)
-      ? draft.token
-      : NATIVE;
+  // A removed token must never turn an existing draft into a native transfer.
+  const { token } = draft;
+  const available =
+    token === NATIVE || tokens.some((entry) => entry.address === token);
   const edit = (change: Partial<Draft>) => {
     prepare.reset();
-    onChange({ ...draft, token, ...change });
+    onChange({ ...draft, ...change });
   };
 
   function submit(event: FormEvent) {
     event.preventDefault();
+    if (!available) return;
     prepare.mutate(
       {
         token: token === NATIVE ? null : token,
@@ -105,6 +130,11 @@ function SendForm({
           value={token}
           onChange={(event) => edit({ token: event.target.value })}
         >
+          {!available && (
+            <option value={token} disabled>
+              Token unavailable
+            </option>
+          )}
           <option value={NATIVE}>Native token</option>
           {tokens.map((entry) => (
             <option key={entry.address} value={entry.address}>
@@ -138,6 +168,7 @@ function SendForm({
             type="submit"
             variant="primary"
             disabled={
+              !available ||
               draft.recipient.trim() === "" ||
               draft.amount.trim() === "" ||
               prepare.isPending
@@ -154,15 +185,18 @@ function SendForm({
 function Review({
   prepared,
   onBack,
-  onSent,
+  onSubmit,
+  onDone,
 }: {
   prepared: PreparedSend;
   onBack: () => void;
-  onSent: (result: SendResult) => void;
+  onSubmit: () => void;
+  onDone: () => void;
 }) {
   const show = useShowAddress();
   const state = useLoadedState();
   const confirm = useWalletAction("confirmSend");
+  if (confirm.isSuccess) return <Sent result={confirm.data} onDone={onDone} />;
   // The account that the transfer was prepared for, not the live selection.
   const account = state.accounts.find(
     (entry) => entry.address === prepared.account,
@@ -207,10 +241,11 @@ function Review({
         </Button>
         <Button
           variant="primary"
-          disabled={confirm.isPending}
-          onClick={() =>
-            confirm.mutate({ id: prepared.id }, { onSuccess: onSent })
-          }
+          disabled={!confirm.isIdle}
+          onClick={() => {
+            onSubmit();
+            confirm.mutate({ id: prepared.id });
+          }}
         >
           {confirm.isPending ? "Sending…" : "Send"}
         </Button>

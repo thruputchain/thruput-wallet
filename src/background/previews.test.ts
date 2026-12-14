@@ -800,18 +800,22 @@ describe("previews", () => {
   });
 
   it("keeps specs apart per network", async () => {
-    let hash = "first";
+    let selected = { id: "a", networkHash: "first" };
     const previews = createPreviews({
       networks: {
-        selected: () => ({ networkHash: hash }),
+        selected: () => selected,
         client: async () => ({}) as CoreThruputClient,
       } as unknown as NetworksModule,
       accounts: { list: () => [] } as unknown as AccountsModule,
     });
     await previews.describe(transaction([votingCall("open_poll", [1n])]));
-    hash = "second";
+    // Two independent local nodes can have the same network hash.
+    selected = { id: "b", networkHash: "first" };
     await previews.describe(transaction([votingCall("open_poll", [1n])]));
     expect(actions.getEffectiveContractSpec).toHaveBeenCalledTimes(4);
+    selected = { id: "b", networkHash: "second" };
+    await previews.describe(transaction([votingCall("open_poll", [1n])]));
+    expect(actions.getEffectiveContractSpec).toHaveBeenCalledTimes(6);
   });
 
   it("returns an unreadable preview instead of failing", async () => {

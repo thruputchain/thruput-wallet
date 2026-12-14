@@ -1,10 +1,11 @@
 import {
   addressFromBase58,
   hashFromBase58,
-  hashSignedTransaction,
+  hashTransaction,
   toBase58,
   toHex0x,
 } from "@thruputchain/client";
+import { describeDefaultWalletRequests } from "@thruputchain/client/actions";
 import { parseSignedTransactionHex } from "@thruputchain/client/provider";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Page } from "./browsers";
@@ -18,7 +19,6 @@ import {
   waitForText,
   type WalletSetup,
 } from "./harness";
-import { nativePermit } from "./permit";
 
 const SIGN_TITLE = "Sign for 127.0.0.1";
 
@@ -131,9 +131,7 @@ describe("sign and submit", () => {
     ]);
   });
 
-  it("executes with useExecute, and the dapp observes the receipt", async () => {
-    await decide(await requestSignature("Execute transfer"), "Sign");
-    const hash = await executed();
+  async function savedTransaction(hash: string) {
     // onSigned received the hash, and saved the signed evidence.
     expect(await dapp.text("pending")).toBe(hash);
     const saved = JSON.parse(
@@ -146,14 +144,15 @@ describe("sign and submit", () => {
       account: setup.account.address,
       networkHash: toBase58(client.network.networkHash),
     });
-    // The saved bytes are the transaction that the wallet sent.
-    expect(
-      toBase58(
-        hashSignedTransaction(
-          parseSignedTransactionHex(saved!.signedTransaction!),
-        ),
-      ),
-    ).toBe(hash);
+    const { tx } = parseSignedTransactionHex(saved!.signedTransaction!);
+    expect(toBase58(hashTransaction(tx))).toBe(hash);
+    return tx;
+  }
+
+  it("executes with useExecute, and the dapp observes the receipt", async () => {
+    await decide(await requestSignature("Execute transfer"), "Sign");
+    const hash = await executed();
+    await savedTransaction(hash);
     await waitForText(dapp, "receipt", "succeeded");
     await waitForOutcome(hash);
   });
@@ -207,13 +206,13 @@ describe("sign and submit", () => {
     const text = await approval.bodyText();
     expect(text).toContain("grants authority in your account's name");
     expect(text).toContain("For contract · Native token");
-    // The grant's data: the permit that the dapp asks the wallet to mint.
-    const { payload } = nativePermit(setup.account.address, 1n);
-    expect(text).toContain(toHex0x(payload));
     expect(text).toContain("Gets Grant 1");
     await decide(approval, "Sign");
     const hash = await executed();
-    expect(await dapp.text("pending")).toBe(hash);
+    const tx = await savedTransaction(hash);
+    const grant = describeDefaultWalletRequests(tx.invocation)?.mints[0];
+    if (grant?.kind !== "decoded") throw new Error("Missing permit grant");
+    expect(text).toContain(toHex0x(grant.node.payload));
     await waitForText(dapp, "receipt", "succeeded");
     await waitForOutcome(hash);
   });

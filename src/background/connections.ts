@@ -38,10 +38,9 @@ export function createConnections({ store }: { store: Store }) {
         { networkId, origin, accounts: [...accounts] },
       ]),
 
-    revoke: (networkId: string, origin: string) =>
-      item.update((draft) =>
-        draft.filter((entry) => !matches(networkId, origin)(entry)),
-      ),
+    /** Disconnect a site from all networks in one write. */
+    revoke: (origin: string) =>
+      item.update((draft) => draft.filter((entry) => entry.origin !== origin)),
 
     /** End every connection on a network, after a reset or removal. */
     endNetwork: (networkId: string) =>

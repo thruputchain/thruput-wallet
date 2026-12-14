@@ -1,10 +1,9 @@
-import { sha256 } from "@noble/hashes/sha2.js";
 import {
   addressFromBase58,
   deriveEntrypointID,
   formatUnits,
-  fromHex0x,
   hashContract,
+  hashTransaction,
   isThruputError,
   toBase58,
   toHex0x,
@@ -210,7 +209,7 @@ export function createPreviews({
 
   function contractAt(
     client: CoreThruputClient,
-    networkHash: string,
+    network: WalletNetwork,
     address: ContractAddress,
     context: "root" | "nested",
   ): Promise<Contract> {
@@ -219,7 +218,7 @@ export function createPreviews({
     let deployed = false;
     return cached(
       contracts,
-      `${networkHash}:${context}:${toBase58(address)}`,
+      `${network.id}:${network.networkHash}:${context}:${toBase58(address)}`,
       async (signal) => {
         const result = await getEffectiveContractSpec(
           client,
@@ -290,7 +289,6 @@ export function createPreviews({
       current.id === network.id && current.networkHash === network.networkHash
         ? connected
         : null;
-    const networkHash = current.networkHash ?? "";
     const named = names(current);
     const label = (address: ContractAddress) => named.get(toBase58(address));
     let incompleteCalls = 0;
@@ -299,7 +297,7 @@ export function createPreviews({
     const read = async (address: ContractAddress, context: "root" | "nested") =>
       (client &&
         (await withTimeout(
-          contractAt(client, networkHash, address, context),
+          contractAt(client, current, address, context),
           deadline,
         ))) ??
       UNKNOWN;
@@ -538,11 +536,9 @@ export function createPreviews({
      * What the user reviews before they sign a transaction: its hash,
      * compute limit, the account's free balance, expiry and preview. The
      * balance and the chain tip are null when the node is slow.
-     * `hex` is the unsigned transaction as hex.
      */
     async summarize(
       transaction: Transaction,
-      hex: string,
       account: string,
     ): Promise<TransactionSummary> {
       const [balance, tip, preview] = await Promise.all([
@@ -562,8 +558,7 @@ export function createPreviews({
       ]);
       const expiry = transaction.uniquifier.block_expiry_height;
       return {
-        // The transaction hash is the SHA-256 of its unsigned bytes.
-        hash: toBase58(sha256(fromHex0x(hex))),
+        hash: toBase58(hashTransaction(transaction)),
         computeLimit: transaction.invocation.gas_limit.toString(),
         freeBalance: balance,
         expiryHeight: expiry.toString(),

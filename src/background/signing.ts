@@ -1,7 +1,7 @@
 import {
   Ed25519Signer,
   hashFromBase58,
-  hashSignedTransaction,
+  hashTransaction,
   networkHash as toNetworkHash,
   toBase58,
   toHex0x,
@@ -55,7 +55,7 @@ export async function signFor(
   return verifySignTransactionResult(
     {
       signedTransaction: toHex0x(serializeSignedTransaction(signed)),
-      hash: toBase58(hashSignedTransaction(signed)),
+      hash: toBase58(hashTransaction(signed.tx)),
     },
     hex,
     toWire(account),
