@@ -250,6 +250,7 @@ export type TransactionState =
 
 /** A transaction that the wallet broadcast, for the activity list. */
 export interface WalletTransaction {
+  networkHash: string;
   /** Transaction hash, base58. */
   hash: string;
   networkId: string;
@@ -430,6 +431,7 @@ const accountName = text(64);
 const networkId = text(64);
 const url = text(2048);
 const hash = text(64);
+const transactionId = v.strictObject({ networkId, networkHash: hash, hash });
 
 /**
  * Every operation that UI pages can ask the background to do, with the schema
@@ -505,8 +507,8 @@ export const operations = {
     ),
   }),
   listTransactions: v.undefined(),
-  resendTransaction: v.strictObject({ hash }),
-  stopTransaction: v.strictObject({ hash }),
+  resendTransaction: transactionId,
+  stopTransaction: transactionId,
   clearTransactions: v.strictObject({ account: text(64) }),
 } satisfies Record<keyof OperationOutputs, v.GenericSchema>;
 

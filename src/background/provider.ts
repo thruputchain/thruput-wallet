@@ -603,11 +603,7 @@ export function createProvider({
     previewing.add(origin);
     let summary: TransactionSummary;
     try {
-      summary = await previews.summarize(
-        transaction,
-        params.transaction,
-        account.address,
-      );
+      summary = await previews.summarize(transaction, account.address);
     } finally {
       previewing.delete(origin);
     }
@@ -720,8 +716,7 @@ export function createProvider({
   /** End a site's permission on every network, and its waiting requests. */
   async function revoke(origin: string) {
     approvals.endAll("The site disconnected", origin);
-    for (const network of networks.list())
-      await connections.revoke(network.id, origin);
+    await connections.revoke(origin);
     await publish();
   }
 

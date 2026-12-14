@@ -311,4 +311,28 @@ describe("portfolio and sends", () => {
     await waitForText(wallet, "receive-address", account.address);
     await wallet.click("Back");
   });
+
+  it("never substitutes native tokens and clears the draft on account change", async () => {
+    const { wallet, account } = setup;
+    await wallet.click("Send");
+    await wallet.select("Token", "tUSDC");
+    await wallet.fill("To", account.address);
+    await wallet.fill("Amount", "1");
+    await callWallet(wallet, "removeToken", { address: toBase58(token) });
+    await waitFor(
+      () =>
+        wallet.evaluate<boolean>(
+          `return document.querySelector('[name=token]').selectedOptions[0].disabled && document.querySelector('button[type=submit]').disabled`,
+        ),
+      "the unavailable token to block review",
+    );
+    await callWallet(wallet, "addAccount", { name: "Second" });
+    await waitFor(
+      () =>
+        wallet.evaluate<boolean>(
+          `return document.querySelector('[name=recipient]').value === '' && document.querySelector('[name=amount]').value === ''`,
+        ),
+      "a fresh transfer for the second account",
+    );
+  });
 });

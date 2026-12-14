@@ -47,7 +47,12 @@ export function Activity() {
   const state = useLoadedState();
   const account = useSelectedAccount();
   const transactions = useQuery({
-    queryKey: ["wallet", "transactions", state.network.id],
+    queryKey: [
+      "wallet",
+      "transactions",
+      state.network.id,
+      state.network.networkHash,
+    ],
     queryFn: () => callWallet("listTransactions"),
     // The background tells open pages when records change. Polling is a
     // fallback while something waits.
@@ -65,7 +70,12 @@ export function Activity() {
   const list = (transactions.data ?? []).filter(
     (entry) =>
       entry.account === account?.address &&
-      !(entry.state !== "pending" && shown.has(entry.hash)),
+      entry.networkId === state.network.id &&
+      !(
+        entry.networkHash === state.network.networkHash &&
+        entry.state !== "pending" &&
+        shown.has(entry.hash)
+      ),
   );
   const finished = list.some((entry) => entry.state !== "pending");
 
@@ -103,7 +113,10 @@ export function Activity() {
           </div>
           <ul role="list" className="grid gap-2">
             {list.map((entry) => (
-              <TransactionRow key={entry.hash} entry={entry} />
+              <TransactionRow
+                key={`${entry.networkHash}:${entry.hash}`}
+                entry={entry}
+              />
             ))}
           </ul>
         </div>
@@ -116,6 +129,8 @@ export function Activity() {
 }
 
 function TransactionRow({ entry }: { entry: WalletTransaction }) {
+  const { networkId, networkHash, hash } = entry;
+  const id = { networkId, networkHash, hash };
   const resend = useWalletAction("resendTransaction");
   const stop = useWalletAction("stopTransaction");
   const { label, tone } = STATES[entry.state];
@@ -148,7 +163,7 @@ function TransactionRow({ entry }: { entry: WalletTransaction }) {
               size="sm"
               disabled={resend.isPending}
               aria-label={`Send again: ${entry.summary}`}
-              onClick={() => resend.mutate({ hash: entry.hash })}
+              onClick={() => resend.mutate(id)}
             >
               Send again
             </Button>
@@ -158,7 +173,7 @@ function TransactionRow({ entry }: { entry: WalletTransaction }) {
             variant="ghost"
             disabled={stop.isPending}
             aria-label={`Stop tracking ${entry.summary}`}
-            onClick={() => stop.mutate({ hash: entry.hash })}
+            onClick={() => stop.mutate(id)}
           >
             Stop tracking
           </Button>

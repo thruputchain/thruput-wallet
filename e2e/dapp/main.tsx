@@ -1,16 +1,15 @@
 import {
   addressFromBase58,
-  createProviderWalletClient,
   createThruputClient,
   defineSignedOperation,
   gasAmount,
   isThruputError,
   localnet,
+  mintToken,
   parseUnits,
   prepareContractDeployment,
   randomNonce,
   rv32Contract,
-  signedToken,
   toBase58,
   toHex0x,
   walletGasLimit,
@@ -26,17 +25,11 @@ import {
   MAX_DEFAULT_WALLET_CALLS,
   parseSubmitTransactionResult,
   parseWalletProviderError,
-  parseWalletSession,
   type SignTransactionResult,
 } from "@thruputchain/client/provider";
 import { getEffectiveContractSpec } from "@thruputchain/client/actions";
 import type { PendingWalletTransaction } from "@thruputchain/client/wallet";
-import {
-  codec,
-  NATIVE_TOKEN_ADDRESS,
-  serialize,
-  type AuthTokenNode,
-} from "@thruputchain/protocol";
+import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
 import {
   useBalance,
   useClient,
@@ -49,7 +42,6 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { nativePermit } from "../permit";
 
 /** Gas for one native transfer. */
 const TRANSFER_GAS = gasAmount(500_000n);
@@ -196,29 +188,6 @@ function App() {
     });
 
   /**
-   * Sign a `DefaultWallet.execute` root that the dapp builds with the
-   * generated binding, from one prepared transfer's defaults.
-   */
-  async function signExecute(mints: AuthTokenNode[], calls: WalletCall[]) {
-    const { walletClient, address } = connected();
-    const prepared = await walletClient.prepareExecution({
-      invocation: selfTransfer(address).invocation,
-      gasLimit: gasAmount(2_000_000n),
-    });
-    return walletClient.signTransaction({
-      ...prepared,
-      invocation: DefaultWallet.v0_1.execute.invocation(
-        addressFromBase58(address),
-        prepared.invocation.gas_limit,
-        {
-          mints: mints.map((node) => serialize(node, codec.AuthTokenNode)),
-          calls,
-        },
-      ),
-    });
-  }
-
-  /**
    * Spend one base unit of the account's native tokens with a permit grant
    * that the wallet mints. The wallet must show the grant, and the
    * transaction must succeed on chain.
@@ -226,24 +195,24 @@ function App() {
   const executeGrant = () =>
     run(async () => {
       const { walletClient, address } = connected();
-      const spend = ERC20Permit.v0_1.transferFromSigned.invocation(
-        NATIVE_TOKEN_ADDRESS,
-        TRANSFER_GAS,
-        {
-          grant: signedToken(),
-          receiver: addressFromBase58(address),
+      const spender = addressFromBase58(address);
+      const spend = ERC20Permit.v0_1.transferFromSigned.call({
+        address: NATIVE_TOKEN_ADDRESS,
+        gasLimit: TRANSFER_GAS,
+        args: {
+          grant: mintToken(NATIVE_TOKEN_ADDRESS, { spender, amount: 1n }),
+          receiver: spender,
           amount: 1n,
         },
+      });
+      const { transactionHash } = await walletClient.executeCallsAndWait(
+        {
+          calls: [spend],
+          gasLimit: walletGasLimit([spend.invocation], WALLET_OVERHEAD),
+        },
+        { onSigned },
       );
-      const signed = await signExecute(
-        [nativePermit(address, 1n)],
-        [walletCall(spend, [{ case: "Minted", value: [0n] }])],
-      );
-      // Observe the receipt. Unlike onSigned, this test flow does not save
-      // the signed evidence first; an app must (see savePending).
-      setPending(signed.hash);
-      const { hash } = await walletClient.submitTransaction(signed);
-      return `executed ${hash}`;
+      return `executed ${toBase58(transactionHash)}`;
     });
 
   /**
@@ -253,17 +222,18 @@ function App() {
    */
   const signReturnedToken = () =>
     run(async () => {
-      const { address } = connected();
+      const { walletClient, address } = connected();
       const transfer = selfTransfer(address).invocation;
-      await signExecute(
-        [],
-        [
-          walletCall(transfer),
-          walletCall(transfer, [
-            { case: "Returned", value: { call: 0n, index: 0n } },
-          ]),
-        ],
-      );
+      const invocations = [transfer, transfer];
+      const batch = await walletClient.prepareBatchExecution({
+        invocations,
+        gasLimit: walletGasLimit(invocations, WALLET_OVERHEAD),
+        authorization: {
+          mints: [],
+          tokens: [[], [{ case: "Returned", value: { call: 0n, index: 0n } }]],
+        },
+      });
+      await walletClient.signTransaction(batch);
       return "signed";
     });
 
@@ -296,18 +266,7 @@ function App() {
    */
   const signPermit = () =>
     run(async () => {
-      const { provider, address: account } = connected();
-      // The client's own adapter: the React bindings' wallet client has no
-      // signOperation yet.
-      const session = parseWalletSession(
-        await provider.request({ method: "getSession" }),
-      );
-      const operations = createProviderWalletClient({
-        client,
-        provider,
-        account: session.accounts.find((entry) => entry.address === account)!,
-        networkHash: session.networkHash,
-      });
+      const { walletClient } = connected();
       const address = addressFromBase58(verifier);
       const contract = await getEffectiveContractSpec(client, {
         address,
@@ -318,7 +277,7 @@ function App() {
       const signing = defineSignedOperation({
         spec: contract.artifactSpec.spec,
       });
-      const { op, signature } = await operations.signOperation(signing, {
+      const { op, signature } = await walletClient.signOperation(signing, {
         verifyingContract: address,
         blockExpiryHeight: (await client.getChainTip()).blockHeight + 100n,
         nonce: randomNonce(),
@@ -333,7 +292,6 @@ function App() {
           ],
         },
       });
-      operations.dispose();
       return `operation ${JSON.stringify({
         blockExpiryHeight: op.block_expiry_height.toString(),
         nonce: op.nonce.toString(),

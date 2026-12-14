@@ -14,7 +14,7 @@ import {
   fromHex0x,
   gasAmount,
   hashFromBase58,
-  hashSignedTransaction,
+  hashTransaction,
   ThruputError,
   networkHash,
   sha256Hash,
@@ -174,8 +174,8 @@ function fakeClient() {
     sendTransaction: vi.fn(
       async ({ signedTransaction }: { signedTransaction: Uint8Array }) => ({
         admission: "accepted",
-        transactionHash: hashSignedTransaction(
-          deserializeSignedTransaction(signedTransaction),
+        transactionHash: hashTransaction(
+          deserializeSignedTransaction(signedTransaction).tx,
         ),
       }),
     ),
@@ -474,6 +474,7 @@ describe("provider", () => {
     const setup = await start();
     const [first] = setup.accounts.list();
     await setup.connections.grant("futurenet", ORIGIN, [first!.address]);
+    await setup.connections.grant("local", ORIGIN, [first!.address]);
     const page = openPort(setup.provider, setup.events);
     await page.request({ method: "getSession" });
     const waiting = page.request({ method: "connect" });
@@ -487,6 +488,7 @@ describe("provider", () => {
       "change:0",
     ]);
     expect(setup.connections.list("futurenet")).toEqual([]);
+    expect(setup.connections.list("local")).toEqual([]);
   });
 
   it("reports capabilities only for a connected account on the current network", async () => {
@@ -970,6 +972,19 @@ describe("signing", () => {
     ]);
   });
 
+  function lockDuringSave(setup: Connected) {
+    // The store uses the Promise overload of chrome.storage.set.
+    const local: { set(items: Record<string, unknown>): Promise<void> } =
+      fakeBrowser.storage.local;
+    const write = local.set.bind(local);
+    vi.spyOn(local, "set").mockImplementationOnce((items) => {
+      expect(items).toHaveProperty("transactions");
+      // Lock takes effect immediately. Its storage write queues behind this one.
+      void setup.session.lock();
+      return write(items);
+    });
+  }
+
   it("keeps an earlier submission's record when a later one of the same bytes is cancelled", async () => {
     const setup = await connected();
     const result = await signed(setup);
@@ -982,12 +997,7 @@ describe("signing", () => {
       summary: "Transaction",
       signedTransaction: result.signedTransaction,
     });
-    const add = setup.transactions.add;
-    vi.spyOn(setup.transactions, "add").mockImplementation(async (entry) => {
-      const saved = await add(entry);
-      await setup.session.lock();
-      return saved;
-    });
+    lockDuringSave(setup);
     expect((await submit(setup, result.signedTransaction)).error).toMatchObject(
       {
         code: 4100,
@@ -1018,12 +1028,7 @@ describe("signing", () => {
   it("removes the record and sends nothing when the wallet locks while it saves", async () => {
     const setup = await connected();
     const result = await signed(setup);
-    const add = setup.transactions.add;
-    vi.spyOn(setup.transactions, "add").mockImplementation(async (entry) => {
-      const hash = await add(entry);
-      await setup.session.lock();
-      return hash;
-    });
+    lockDuringSave(setup);
     expect((await submit(setup, result.signedTransaction)).error).toMatchObject(
       {
         code: 4100,
@@ -1208,7 +1213,7 @@ describe("signing", () => {
     ["the wallet locks", (setup: Connected) => setup.session.lock()],
     [
       "the site disconnects",
-      (setup: Connected) => setup.connections.revoke("futurenet", ORIGIN),
+      (setup: Connected) => setup.connections.revoke(ORIGIN),
     ],
   ])(
     "returns no signature, and keeps no approval, when %s while the wallet signs",

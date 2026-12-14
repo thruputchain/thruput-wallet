@@ -11,7 +11,6 @@
 - Use npm and the checked-in `package-lock.json`. Develop with Node 24 (`.nvmrc`). The floor is Node 22.13, because ESLint requires it.
 - `.npmrc` sets `ignore-scripts=true` and `save-exact=true`. Pin every dependency to an exact version.
 - All dependencies, including `@thruputchain/*`, install from the public npm registry.
-- `@thruputchain/react` 0.14.0 (the e2e dapp) and `@thruputchain/testkit` 0.4.0 (the e2e harness) declare a peer of client `^0.31.0`. `overrides` in `package.json` gives them the wallet's client. Remove each override when a release accepts the wallet's client version.
 - WXT generates types in `.wxt/`. `npm run typecheck` runs `wxt prepare` first. Run `npm run prepare:types` after a fresh install if your editor shows missing types.
 
 ## Verify

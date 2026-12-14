@@ -259,11 +259,7 @@ export function createSends({
         throw error;
       });
       const hex = toHex0x(serializeTransaction(transaction));
-      const summary = await previews.summarize(
-        transaction,
-        hex,
-        account.address,
-      );
+      const summary = await previews.summarize(transaction, account.address);
       // The review belongs to this session, network and account.
       session.assertEpoch(started);
       const current = networks.selected();

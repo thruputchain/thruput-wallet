@@ -69,19 +69,18 @@ function SendForm({
   const prepare = useWalletAction("prepareSend");
   const portfolio = usePortfolio();
   const tokens = portfolio.data?.tokens ?? [];
-  // A token from another network or account is not on offer here.
-  const token =
-    draft.token === NATIVE ||
-    tokens.some((entry) => entry.address === draft.token)
-      ? draft.token
-      : NATIVE;
+  // A removed token must never turn an existing draft into a native transfer.
+  const { token } = draft;
+  const available =
+    token === NATIVE || tokens.some((entry) => entry.address === token);
   const edit = (change: Partial<Draft>) => {
     prepare.reset();
-    onChange({ ...draft, token, ...change });
+    onChange({ ...draft, ...change });
   };
 
   function submit(event: FormEvent) {
     event.preventDefault();
+    if (!available) return;
     prepare.mutate(
       {
         token: token === NATIVE ? null : token,
@@ -105,6 +104,11 @@ function SendForm({
           value={token}
           onChange={(event) => edit({ token: event.target.value })}
         >
+          {!available && (
+            <option value={token} disabled>
+              Token unavailable
+            </option>
+          )}
           <option value={NATIVE}>Native token</option>
           {tokens.map((entry) => (
             <option key={entry.address} value={entry.address}>
@@ -138,6 +142,7 @@ function SendForm({
             type="submit"
             variant="primary"
             disabled={
+              !available ||
               draft.recipient.trim() === "" ||
               draft.amount.trim() === "" ||
               prepare.isPending
