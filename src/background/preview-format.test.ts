@@ -323,3 +323,53 @@ describe("formatValue on a definition that could hide a value", () => {
     ).toEqual({ text: "Pong(5)", truncated: false });
   });
 });
+
+describe("formatValue for enums", () => {
+  const enumDef = (variants: [string, bigint][]): ContractTypeDef =>
+    ({
+      v: ContractTypeDefKind.TypeDefEnum,
+      enum_def: {
+        name: id("Choice"),
+        variants: variants.map(([name, value]) => ({ name, value })),
+      },
+    }) as never;
+  const vote = struct("Vote", [], [["choice", named("Choice")]]);
+
+  it("shows an enum value as its case name", () => {
+    const choice = enumDef([
+      ["Deny", 0n],
+      ["Allow", 1n],
+    ]);
+    expect(format({ choice: 1n }, named("Vote"), [vote, choice])).toEqual({
+      text: "{ choice: Allow }",
+      truncated: false,
+    });
+  });
+
+  it("records a cut for a value that the enum does not declare", () => {
+    const choice = enumDef([["Deny", 0n]]);
+    expect(format({ choice: 7n }, named("Vote"), [vote, choice])).toEqual({
+      text: "{ choice: 7 }",
+      truncated: true,
+    });
+  });
+
+  it("records a cut for an enum that repeats a case name or value", () => {
+    for (const variants of [
+      [
+        ["Allow", 0n],
+        ["Allow", 1n],
+      ],
+      [
+        ["Deny", 1n],
+        ["Allow", 1n],
+      ],
+    ] as [string, bigint][][]) {
+      const { truncated } = format({ choice: 1n }, named("Vote"), [
+        vote,
+        enumDef(variants),
+      ]);
+      expect(truncated).toBe(true);
+    }
+  });
+});
