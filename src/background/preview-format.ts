@@ -286,6 +286,19 @@ export function formatValue(
         emit(JSON.stringify(clean(item.slice(0, PREVIEW_CHARS))));
         return;
       }
+      if (typeof item === "bigint" && ty?.v === ContractTypeKind.Named) {
+        const definition = definitions.get(specIdKey(ty.named.name));
+        // An enum value shows as its case name, as the contract means it.
+        if (definition?.v === ContractTypeDefKind.TypeDefEnum) {
+          const name = enumCases(definition).get(item);
+          // The decoder accepts only declared values. A spec that repeats a
+          // case name or value could hide what the value means.
+          if (name === undefined || repeatsNames(definition)) limits.cut();
+          if (name !== undefined && name.length > NAME_CHARS) limits.cut();
+          emit(name === undefined ? String(item) : fieldName(name));
+          return;
+        }
+      }
       if (
         typeof item === "bigint" ||
         typeof item === "number" ||
@@ -469,12 +482,34 @@ export function formatTypeName(type: ContractType, limits: Limits): string {
   return limits.render((emit) => writeTypeName(type, null, 0, emit, limits));
 }
 
-const hasRepeats = (names: readonly string[]) =>
-  new Set(names).size !== names.length;
+/** Each enum's case names, by value. Built once for each definition. */
+const enumCaseNames = new WeakMap<
+  ContractTypeDef,
+  ReadonlyMap<bigint, string>
+>();
+
+function enumCases(
+  definition: ContractTypeDef & { v: ContractTypeDefKind.TypeDefEnum },
+): ReadonlyMap<bigint, string> {
+  let cases = enumCaseNames.get(definition);
+  if (!cases) {
+    cases = new Map(
+      definition.enum_def.variants.map((variant) => [
+        variant.value,
+        variant.name,
+      ]),
+    );
+    enumCaseNames.set(definition, cases);
+  }
+  return cases;
+}
+
+const hasRepeats = (values: readonly unknown[]) =>
+  new Set(values).size !== values.length;
 
 /**
- * Whether a definition repeats a field or case name, or a field name inside
- * one case. Checked once for each definition.
+ * Whether a definition repeats a field or case name, a field name inside one
+ * case, or an enum value. Checked once for each definition.
  */
 const repeated = new WeakMap<ContractTypeDef, boolean>();
 
@@ -496,6 +531,15 @@ function repeatsNames(definition: ContractTypeDef): boolean {
               hasRepeats(
                 entry.case_type.struct_fields.map((field) => field.name),
               ),
+          );
+        break;
+      case ContractTypeDefKind.TypeDefEnum:
+        result =
+          hasRepeats(
+            definition.enum_def.variants.map((variant) => variant.name),
+          ) ||
+          hasRepeats(
+            definition.enum_def.variants.map((variant) => variant.value),
           );
         break;
       default:
