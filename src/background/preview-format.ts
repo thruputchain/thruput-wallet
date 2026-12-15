@@ -290,14 +290,12 @@ export function formatValue(
         const definition = definitions.get(specIdKey(ty.named.name));
         // An enum value shows as its case name, as the contract means it.
         if (definition?.v === ContractTypeDefKind.TypeDefEnum) {
-          const variant = definition.enum_def.variants.find(
-            (candidate) => candidate.value === item,
-          );
+          const name = enumCases(definition).get(item);
           // The decoder accepts only declared values. A spec that repeats a
           // case name or value could hide what the value means.
-          if (!variant || repeatsNames(definition)) limits.cut();
-          if (variant && variant.name.length > NAME_CHARS) limits.cut();
-          emit(variant ? fieldName(variant.name) : String(item));
+          if (name === undefined || repeatsNames(definition)) limits.cut();
+          if (name !== undefined && name.length > NAME_CHARS) limits.cut();
+          emit(name === undefined ? String(item) : fieldName(name));
           return;
         }
       }
@@ -482,6 +480,28 @@ function writeTypeName(
 /** A type's name as text, within the preview's budget. */
 export function formatTypeName(type: ContractType, limits: Limits): string {
   return limits.render((emit) => writeTypeName(type, null, 0, emit, limits));
+}
+
+/** Each enum's case names, by value. Built once for each definition. */
+const enumCaseNames = new WeakMap<
+  ContractTypeDef,
+  ReadonlyMap<bigint, string>
+>();
+
+function enumCases(
+  definition: ContractTypeDef & { v: ContractTypeDefKind.TypeDefEnum },
+): ReadonlyMap<bigint, string> {
+  let cases = enumCaseNames.get(definition);
+  if (!cases) {
+    cases = new Map(
+      definition.enum_def.variants.map((variant) => [
+        variant.value,
+        variant.name,
+      ]),
+    );
+    enumCaseNames.set(definition, cases);
+  }
+  return cases;
 }
 
 const hasRepeats = (values: readonly unknown[]) =>
