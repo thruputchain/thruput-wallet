@@ -7,7 +7,11 @@ import {
   type CoreThruputClient,
 } from "@thruputchain/client";
 import { readViews } from "@thruputchain/client/actions";
-import { Token, StandardToken } from "@thruputchain/client/contracts";
+import {
+  Token,
+  TokenMetadata,
+  tokenDiscoveryRequest,
+} from "@thruputchain/client/contracts";
 import { WalletError } from "@/shared/errors";
 import type { WalletNetwork, WalletToken } from "@/shared/messages";
 import { NATIVE_TOKEN } from "@/shared/tokens";
@@ -82,10 +86,10 @@ export function createTokens({ store, networks }: TokensOptions) {
         client,
         {
           calls: [
-            StandardToken.discoveryRequest(address),
-            StandardToken.symbol.viewRequest({ address }),
-            StandardToken.name.viewRequest({ address }),
-            StandardToken.decimals.viewRequest({ address }),
+            tokenDiscoveryRequest(address, ["Token", "TokenMetadata"]),
+            TokenMetadata.v0_1.symbol.viewRequest({ address }),
+            TokenMetadata.v0_1.name.viewRequest({ address }),
+            TokenMetadata.v0_1.decimals.viewRequest({ address }),
           ],
         },
         { signal: AbortSignal.timeout(READ_TIMEOUT_MS) },
@@ -99,11 +103,12 @@ export function createTokens({ store, networks }: TokensOptions) {
     const [discovery, symbol, name, decimals] = results;
     if (
       discovery.kind !== "return" ||
-      !StandardToken.isSupported(discovery.value)
+      discovery.value.length !== 2 ||
+      !discovery.value.every(Boolean)
     ) {
       throw new WalletError(
         "invalidInput",
-        "This contract does not implement the standard token interfaces",
+        "The wallet requires Token and TokenMetadata to import a custom token",
       );
     }
     if (name.kind !== "return" || typeof name.value !== "string") {

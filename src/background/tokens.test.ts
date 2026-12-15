@@ -72,7 +72,7 @@ describe("tokens", () => {
       results: [ok([true, false]), ok("T"), ok("Test"), ok(7n)],
     });
     const tokens = await start();
-    await expect(tokens.add(TOKEN)).rejects.toThrow("standard token");
+    await expect(tokens.add(TOKEN)).rejects.toThrow("Token and TokenMetadata");
     expect(tokens.list()).toEqual([]);
   });
 
