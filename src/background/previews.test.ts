@@ -75,7 +75,6 @@ function specOf(contract: ReturnType<typeof rv32Contract>): ContractSpec {
   return result.spec;
 }
 
-/** Real artifacts, built by CLI 0.50.0-rc.2 from thruput-examples (SDK 0.68). */
 const VOTING = fixture("voting.rv32a");
 const votingSpec = specOf(VOTING);
 /** A SignedOp wallet: `execute_signed_op(op: Operation<WalletRequest>)`. */
@@ -104,6 +103,12 @@ const G = gasAmount(500_000n);
 /** What the chain reports for each contract address, by base58. */
 let deployed: Map<string, EffectiveContractSpecResult["artifactSpec"]>;
 
+function deployedSpec(
+  spec: ContractSpec,
+): EffectiveContractSpecResult["artifactSpec"] {
+  return { kind: "spec", schemaVersion: 3, spec };
+}
+
 function effective(
   artifactSpec: EffectiveContractSpecResult["artifactSpec"],
 ): EffectiveContractSpecResult {
@@ -116,19 +121,10 @@ function effective(
 
 beforeEach(() => {
   deployed = new Map([
-    [
-      toBase58(VOTING_ADDRESS),
-      { kind: "spec", schemaVersion: 3, spec: votingSpec },
-    ],
-    [toBase58(TOKEN), { kind: "spec", schemaVersion: 3, spec: ERC20Spec }],
-    [
-      toBase58(PERMIT_ADDRESS),
-      { kind: "spec", schemaVersion: 3, spec: permitSpec },
-    ],
-    [
-      toBase58(SIGNED_OP_ADDRESS),
-      { kind: "spec", schemaVersion: 3, spec: SignedOpSpec },
-    ],
+    [toBase58(VOTING_ADDRESS), deployedSpec(votingSpec)],
+    [toBase58(TOKEN), deployedSpec(ERC20Spec)],
+    [toBase58(PERMIT_ADDRESS), deployedSpec(permitSpec)],
+    [toBase58(SIGNED_OP_ADDRESS), deployedSpec(SignedOpSpec)],
     [toBase58(UNKNOWN), { kind: "absent" }],
   ]);
   actions.getEffectiveContractSpec.mockReset();
@@ -328,6 +324,21 @@ describe("previews", () => {
     expect(preview.truncated).toBe(false);
   });
 
+  it("shows empty and nonempty byte vectors in full as hex", async () => {
+    deployed.set(toBase58(UNKNOWN), deployedSpec(DefaultWalletSpec));
+    const call = DefaultWallet.v0_1.execute.invocation(UNKNOWN, G, {
+      mints: [new Uint8Array(), new Uint8Array([0, 15, 255])],
+      calls: [],
+    });
+    const preview = await setup().describe(transaction([call]));
+    expect(preview.calls[0]!.source).toBe("spec");
+    expect(preview.calls[0]!.arguments[0]).toEqual({
+      name: "mints",
+      value: "[0x, 0x000fff]",
+    });
+    expect(preview.truncated).toBe(false);
+  });
+
   it("shows an encoded body of a type it does not know as bytes", async () => {
     const preview = await setup().describe(
       transaction([
@@ -400,11 +411,7 @@ describe("previews", () => {
         } as unknown as ContractSpec["interfaces"][number],
       ],
     };
-    deployed.set(toBase58(PERMIT_ADDRESS), {
-      kind: "spec",
-      schemaVersion: 3,
-      spec,
-    });
+    deployed.set(toBase58(PERMIT_ADDRESS), deployedSpec(spec));
     const preview = await setup().describe(
       transaction([
         specCall(spec, PERMIT_ADDRESS, "Spender", "spend", [signedToken()]),
@@ -614,11 +621,7 @@ describe("previews", () => {
         toBase58(address) === toBase58(ME)
           ? {
               selection: { source: "networkDefault", contract: {} },
-              artifactSpec: {
-                kind: "spec",
-                schemaVersion: 3,
-                spec: votingSpec,
-              },
+              artifactSpec: deployedSpec(votingSpec),
               nativeInterface: null,
             }
           : effective(deployed.get(toBase58(address)) ?? { kind: "absent" }),
@@ -636,11 +639,7 @@ describe("previews", () => {
       transaction([votingCall("open_poll", [1n])]),
     );
     expect(first.calls[0]!.source).toBe("none");
-    deployed.set(toBase58(VOTING_ADDRESS), {
-      kind: "spec",
-      schemaVersion: 3,
-      spec: votingSpec,
-    });
+    deployed.set(toBase58(VOTING_ADDRESS), deployedSpec(votingSpec));
     const second = await previews.describe(
       transaction([votingCall("open_poll", [1n])]),
     );
@@ -686,7 +685,7 @@ describe("previews", () => {
     expect(preview.incompleteCalls).toBe(0);
     const value = preview.calls[0]!.arguments[0]!.value;
     expect(value.length).toBeGreaterThan(5_000);
-    expect(value).toContain("7-5".padEnd(96, "x"));
+    expect(value).toContain(definition.questions.at(-1)!.options.at(-1)!);
   });
 
   it("shares one text budget over every value, and marks a cut", () => {
@@ -719,11 +718,7 @@ describe("previews", () => {
         ...rest,
       ],
     };
-    deployed.set(toBase58(TOKEN), {
-      kind: "spec",
-      schemaVersion: 3,
-      spec: split,
-    });
+    deployed.set(toBase58(TOKEN), deployedSpec(split));
     const preview = await setup().describe(
       transaction([
         ERC20.v0_1.transfer.invocation(TOKEN, G, { receiver: ME, amount: 5n }),
@@ -757,11 +752,7 @@ describe("previews", () => {
         },
       ],
     } as unknown as ContractSpec;
-    deployed.set(toBase58(VOTING_ADDRESS), {
-      kind: "spec",
-      schemaVersion: 3,
-      spec: wide,
-    });
+    deployed.set(toBase58(VOTING_ADDRESS), deployedSpec(wide));
     const call = createInvocation({
       invoked_address: VOTING_ADDRESS,
       entrypoint: deriveEntrypointID(voting.name, voting.vers, "wide"),
