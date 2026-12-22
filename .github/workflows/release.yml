@@ -106,6 +106,10 @@ jobs:
           VERSION: ${{ needs.package.outputs.version }}
         run: |
           cat > notes.md <<EOF
+          ## Contract compatibility
+
+          This wallet shows raw call data for schema 2 contracts. It rejects signed operation requests for those contracts before approval (provider error -32602). Rebuild and redeploy the verifying contract with a schema 3 spec.
+
           ## Install
 
           Download \`thruput-wallet-$VERSION-chrome.zip\` and extract it to a folder that you keep. Open \`chrome://extensions\`, turn on **Developer mode**, click **Load unpacked**, and choose the folder. Chrome does not update it by itself. To upgrade, replace the files in the same folder with the next release, then click **Reload** on the extension. Do not remove the extension or load another folder: Chrome would treat it as a new extension, with an empty wallet. Keep your recovery phrase.

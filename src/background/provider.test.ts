@@ -134,17 +134,17 @@ const describeFixture: typeof describeSignedOperationRequest = async (
   _client,
   request,
 ) => {
-  const untyped = (message: string) =>
+  const untyped = (reason: "noSpec" | "bodyInvalid", message: string) =>
     new ThruputError("signedOperationUntyped", message, {
-      context: { reason: "test" },
-    } as never);
+      context: { reason },
+    });
   if (toBase58(request.verifyingContract) !== toBase58(VERIFIER))
-    throw untyped("The verifying contract has no typed SignedOp interface");
+    throw untyped("noSpec", "The verifying contract has no readable spec");
   let value: unknown;
   try {
     value = permits.decodeBody(request.body);
   } catch {
-    throw untyped("The body is not one canonical WalletRequest");
+    throw untyped("bodyInvalid", "The body is not one canonical WalletRequest");
   }
   return {
     spec: permitSpec,
@@ -1472,9 +1472,9 @@ describe("signing", () => {
 
     it.each([
       [
-        "a contract whose spec cannot type it",
+        "a contract without a readable spec",
         { verifyingContract: toBase58(NATIVE_TOKEN_ADDRESS) },
-        "no typed SignedOp interface",
+        "schema 3",
       ],
       [
         "a body with bytes after the request",

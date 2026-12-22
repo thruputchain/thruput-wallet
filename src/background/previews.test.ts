@@ -543,6 +543,24 @@ describe("previews", () => {
     expect(preview.calls[0]!.raw!.selector).toMatch(/^0x[0-9a-f]+$/);
   });
 
+  it("explains an unsupported spec and keeps the raw call visible", async () => {
+    deployed.set(toBase58(VOTING_ADDRESS), {
+      kind: "unsupportedSchema",
+      schemaVersion: 2,
+      bytes: new Uint8Array(),
+    });
+    const call = votingCall("open_poll", [1n]);
+    const preview = await setup().describe(transaction([call]));
+    expect(preview.calls[0]).toMatchObject({
+      source: "none",
+      method: null,
+      raw: {
+        unsupportedSchema: 2,
+        calldata: expect.stringMatching(/^0x[0-9a-f]+$/),
+      },
+    });
+  });
+
   it("shows raw data when the calldata does not match the spec", async () => {
     const valid = votingCall("open_poll", [1n]);
     // A trailing byte makes the calldata invalid for the method.

@@ -149,6 +149,12 @@ function Call({ call }: { call: CallPreview }) {
           a grant above.
         </p>
       )}
+      {call.raw?.unsupportedSchema !== undefined && (
+        <p className="text-xs/4 text-warning">
+          This wallet cannot read contract spec schema{" "}
+          {call.raw.unsupportedSchema}.
+        </p>
+      )}
       {call.raw && (
         <dl className="grid gap-1 font-mono text-xs/4 break-all">
           <dt className="font-sans text-muted-foreground">Selector</dt>

@@ -394,7 +394,11 @@ export interface CallPreview {
   method: string | null;
   arguments: { name: string; value: string }[];
   /** The selector and calldata as hex, when the call is not decoded. */
-  raw: { selector: string; calldata: string } | null;
+  raw: {
+    selector: string;
+    calldata: string;
+    unsupportedSchema?: number;
+  } | null;
   /** The call's gas limit, a decimal string. */
   computeLimit: string;
   /** The auth tokens that the wallet passes to this call, such as "Grant 1". */
