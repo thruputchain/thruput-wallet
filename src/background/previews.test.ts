@@ -75,7 +75,7 @@ function specOf(contract: ReturnType<typeof rv32Contract>): ContractSpec {
   return result.spec;
 }
 
-/** Real artifacts, built by CLI 0.49.1 from thruput-examples (SDK 0.67). */
+/** Real artifacts, built by CLI 0.50.0-rc.2 from thruput-examples (SDK 0.68). */
 const VOTING = fixture("voting.rv32a");
 const votingSpec = specOf(VOTING);
 /** A SignedOp wallet: `execute_signed_op(op: Operation<WalletRequest>)`. */
@@ -118,16 +118,16 @@ beforeEach(() => {
   deployed = new Map([
     [
       toBase58(VOTING_ADDRESS),
-      { kind: "spec", schemaVersion: 2, spec: votingSpec },
+      { kind: "spec", schemaVersion: 3, spec: votingSpec },
     ],
-    [toBase58(TOKEN), { kind: "spec", schemaVersion: 2, spec: ERC20Spec }],
+    [toBase58(TOKEN), { kind: "spec", schemaVersion: 3, spec: ERC20Spec }],
     [
       toBase58(PERMIT_ADDRESS),
-      { kind: "spec", schemaVersion: 2, spec: permitSpec },
+      { kind: "spec", schemaVersion: 3, spec: permitSpec },
     ],
     [
       toBase58(SIGNED_OP_ADDRESS),
-      { kind: "spec", schemaVersion: 2, spec: SignedOpSpec },
+      { kind: "spec", schemaVersion: 3, spec: SignedOpSpec },
     ],
     [toBase58(UNKNOWN), { kind: "absent" }],
   ]);
@@ -402,7 +402,7 @@ describe("previews", () => {
     };
     deployed.set(toBase58(PERMIT_ADDRESS), {
       kind: "spec",
-      schemaVersion: 2,
+      schemaVersion: 3,
       spec,
     });
     const preview = await setup().describe(
@@ -616,7 +616,7 @@ describe("previews", () => {
               selection: { source: "networkDefault", contract: {} },
               artifactSpec: {
                 kind: "spec",
-                schemaVersion: 2,
+                schemaVersion: 3,
                 spec: votingSpec,
               },
               nativeInterface: null,
@@ -638,7 +638,7 @@ describe("previews", () => {
     expect(first.calls[0]!.source).toBe("none");
     deployed.set(toBase58(VOTING_ADDRESS), {
       kind: "spec",
-      schemaVersion: 2,
+      schemaVersion: 3,
       spec: votingSpec,
     });
     const second = await previews.describe(
@@ -670,16 +670,23 @@ describe("previews", () => {
 
   it("shows long values in full", async () => {
     const definition = {
-      title: "x".repeat(5_000),
-      description: "",
-      questions: [{ title: "Q", options: ["A", "B"] }],
+      title: "Poll",
+      description: "x".repeat(512),
+      questions: Array.from({ length: 8 }, (_, question) => ({
+        title: `Question ${question}`,
+        options: Array.from({ length: 6 }, (_, option) =>
+          `${question}-${option}`.padEnd(96, "x"),
+        ),
+      })),
     };
     const preview = await setup().describe(
       transaction([votingCall("create_poll", [definition])]),
     );
     expect(preview.truncated).toBe(false);
     expect(preview.incompleteCalls).toBe(0);
-    expect(preview.calls[0]!.arguments[0]!.value).toContain("x".repeat(5_000));
+    const value = preview.calls[0]!.arguments[0]!.value;
+    expect(value.length).toBeGreaterThan(5_000);
+    expect(value).toContain("7-5".padEnd(96, "x"));
   });
 
   it("shares one text budget over every value, and marks a cut", () => {
@@ -714,7 +721,7 @@ describe("previews", () => {
     };
     deployed.set(toBase58(TOKEN), {
       kind: "spec",
-      schemaVersion: 2,
+      schemaVersion: 3,
       spec: split,
     });
     const preview = await setup().describe(
@@ -752,7 +759,7 @@ describe("previews", () => {
     } as unknown as ContractSpec;
     deployed.set(toBase58(VOTING_ADDRESS), {
       kind: "spec",
-      schemaVersion: 2,
+      schemaVersion: 3,
       spec: wide,
     });
     const call = createInvocation({

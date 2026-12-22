@@ -107,7 +107,7 @@ beforeEach(() => {
 });
 
 /** A fake RPC client: it reports a balance and accepts every transaction. */
-/** A SignedOp wallet's spec, from a real SDK 0.67 build. */
+/** A SignedOp wallet's spec, from a real SDK 0.68 build. */
 const permitSpec = (() => {
   const contract = rv32Contract(
     readFileSync(new URL("./fixtures/permit_wallet.rv32a", import.meta.url)),

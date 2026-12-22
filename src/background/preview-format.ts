@@ -227,7 +227,6 @@ const KIND_NAMES: Partial<Record<ContractTypeKind, string>> = {
   [ContractTypeKind.U256]: "u256",
   [ContractTypeKind.I256]: "i256",
   [ContractTypeKind.String]: "string",
-  [ContractTypeKind.Bytes]: "bytes",
   [ContractTypeKind.Address]: "address",
 };
 

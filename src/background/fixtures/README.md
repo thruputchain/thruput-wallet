@@ -2,8 +2,8 @@
 
 The two artifacts are example contracts from
 [thruput-examples](https://github.com/thruputchain/thruput-examples) at commit
-`cc222fe3` (SDK 0.67.0), built with `thruput build -p <package>` from CLI
-0.49.1. The preview tests read the contract spec that each one embeds.
+`fa06c2f9` (SDK 0.68.0-rc.3), built with `thruput build -p <package>` from CLI
+0.50.0-rc.2. The preview tests read the contract spec that each one embeds.
 
 - `voting.rv32a` (`voting`): the `Voting` interface, its methods and its
   types.
@@ -17,8 +17,8 @@ grant tests.
 
 | File                  | SHA-256                                                            |
 | --------------------- | ------------------------------------------------------------------ |
-| `voting.rv32a`        | `ed0783b9b508f7b64e637a3b99946b890709c750f31c440a8c4de2feb264ba66` |
-| `permit_wallet.rv32a` | `95f0146c4c841dca8211aa957730e7848dad01b90ed1e61e7692d77e163742fe` |
+| `voting.rv32a`        | `5b88761f1d2c41b97ce5a10ee105905c96c6f4e7e975181650a64c0c16d13402` |
+| `permit_wallet.rv32a` | `ed2448a368876700bbcdaf11717fd34d9c8aaa931970a919fe60bff4a831b653` |
 
 When you replace a file, record the examples commit, the CLI version and the
 checksum here.
