@@ -66,6 +66,20 @@ function format(
   return { text, truncated: limits.truncated };
 }
 
+it("shows a long string in full within the preview budget", () => {
+  const value = "x".repeat(5_000);
+  expect(
+    format(
+      value,
+      { v: ContractTypeKind.String, max_len: BigInt(value.length) },
+      [],
+    ),
+  ).toEqual({
+    text: `"${value}"`,
+    truncated: false,
+  });
+});
+
 describe("formatValue with generic types", () => {
   it("reads a generic union's cases with its type arguments", () => {
     const either: ContractTypeDef = {

@@ -90,6 +90,7 @@ for (const entry of ERC20Spec.interfaces.filter((i) => i.name === "ERC20"))
 /** What the wallet knows about a contract's interface. */
 interface Contract {
   source: CallPreview["source"];
+  unsupportedSchema?: number;
   /** Whether the contract is a DefaultWallet. */
   wallet: boolean;
   decode: ReturnType<typeof createContractCallDecoder> | null;
@@ -231,6 +232,11 @@ export function createPreviews({
         deployed = result.selection !== null && "contract" in result.selection;
         if (result.artifactSpec?.kind === "spec")
           return known("spec", result.artifactSpec.spec);
+        if (result.artifactSpec?.kind === "unsupportedSchema")
+          return {
+            ...UNKNOWN,
+            unsupportedSchema: result.artifactSpec.schemaVersion,
+          };
         if (result.nativeInterface)
           return known(
             "builtin",
@@ -330,6 +336,8 @@ export function createPreviews({
           selector: toHex0x(call.entrypoint),
           calldata: formatBytes(call.calldata, limits),
         };
+        if (contract.unsupportedSchema !== undefined)
+          view.raw.unsupportedSchema = contract.unsupportedSchema;
         return view;
       }
       view.source = contract.source;
@@ -479,7 +487,12 @@ export function createPreviews({
         // The request names a contract that no spec types, or whose spec
         // does not verify: it can never succeed, so the site gets -32602.
         if (isThruputError(error, "signedOperationUntyped"))
-          throw new WalletError("invalidInput", error.message);
+          throw new WalletError(
+            "invalidInput",
+            error.context.reason === "noSpec"
+              ? "Signing requires a verifying contract with a readable schema 3 spec."
+              : error.message,
+          );
         if (isThruputError(error, "contractVerificationFailed"))
           throw new WalletError(
             "invalidInput",
