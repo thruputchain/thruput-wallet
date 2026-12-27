@@ -5,6 +5,10 @@ import {
   type CoreThruputClient,
 } from "@thruputchain/client";
 import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
+import {
+  thruput_erc20_if,
+  thruput_token_if,
+} from "@thruputchain/client/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TransactionPreview } from "@/shared/messages";
 import { createHistory } from "./history";
@@ -193,6 +197,12 @@ describe("history", () => {
       expect.objectContaining({ cursor: "tx-2" }),
     );
     expect(actions.getContractEvents).toHaveBeenCalledOnce();
+    const { event, addresses, topics } =
+      actions.getContractEvents.mock.calls[0]![1];
+    expect(event.filter({ addresses, topics }).topics.topic0).toEqual([
+      thruput_erc20_if.v0_1.events.TransferEvent.signature,
+      thruput_token_if.v0_1.events.TransferEvent.signature,
+    ]);
     expect(actions.getContractEvents).toHaveBeenCalledWith(
       client,
       expect.objectContaining({ cursor: "t-1" }),

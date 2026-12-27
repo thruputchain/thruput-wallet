@@ -66,6 +66,20 @@ async function start() {
 }
 
 describe("tokens", () => {
+  it("reads Token metadata and balances when ERC20 views fault", async () => {
+    const tokens = await start();
+    const fault = { kind: "fault" };
+    actions.readViews.mockResolvedValueOnce({ results: [fault, fault, fault] });
+    expect(await tokens.add(TOKEN)).toMatchObject({
+      symbol: "tUSDC",
+      decimals: 6,
+    });
+    actions.readViews
+      .mockResolvedValueOnce({ results: [fault] })
+      .mockResolvedValueOnce({ results: [ok(42n)] });
+    expect((await tokens.balances(ACCOUNT)).tokens[0]?.balance).toBe("42");
+  });
+
   it("adds a token by Z StrKey or base58, with the metadata its contract reports", async () => {
     const tokens = await start();
     const added = await tokens.add(addressToStrkey(addressFromBase58(TOKEN)));

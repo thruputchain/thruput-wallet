@@ -33,6 +33,7 @@ import {
   DefaultWalletSpec,
   ERC20,
   ERC20Spec,
+  Token,
   SignedOpSpec,
 } from "@thruputchain/client/contracts";
 import { createTransaction } from "@thruputchain/client/transaction";
@@ -425,30 +426,36 @@ describe("previews", () => {
     ]);
   });
 
-  it("decodes native token transfers with the built-in interface, and names known addresses", async () => {
-    const preview = await setup().describe(
-      transaction([
-        ERC20.v0_1.transfer.invocation(NATIVE_TOKEN_ADDRESS, G, {
-          receiver: ME,
-          amount: 25_000_000n,
-        }),
-      ]),
-    );
-    expect(preview.calls[0]).toMatchObject({
-      contractName: "Native token",
-      source: "builtin",
-      method: "ERC20.transfer",
-      arguments: [
-        { name: "receiver", value: `${shown(ME)} (Main)` },
-        { name: "amount", value: "2.5 native tokens" },
-      ],
-    });
-    expect(actions.getEffectiveContractSpec).not.toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ address: NATIVE_TOKEN_ADDRESS }),
-      expect.anything(),
-    );
-  });
+  it.each([
+    ["ERC20", ERC20],
+    ["ThruputToken", Token],
+  ] as const)(
+    "decodes native %s transfers and names known addresses",
+    async (name, binding) => {
+      const preview = await setup().describe(
+        transaction([
+          binding.v0_1.transfer.invocation(NATIVE_TOKEN_ADDRESS, G, {
+            receiver: ME,
+            amount: 25_000_000n,
+          }),
+        ]),
+      );
+      expect(preview.calls[0]).toMatchObject({
+        contractName: "Native token",
+        source: "builtin",
+        method: `${name}.transfer`,
+        arguments: [
+          { name: "receiver", value: `${shown(ME)} (Main)` },
+          { name: "amount", value: "2.5 native tokens" },
+        ],
+      });
+      expect(actions.getEffectiveContractSpec).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ address: NATIVE_TOKEN_ADDRESS }),
+        expect.anything(),
+      );
+    },
+  );
 
   it("writes addresses in decoded values in Stellar mode, and keeps fields base58", async () => {
     const preview = await setup({ showAddress: addressToStrkey }).describe(

@@ -7,7 +7,12 @@ import {
   type CoreThruputClient,
 } from "@thruputchain/client";
 import { readViews } from "@thruputchain/client/actions";
-import { ERC20, ERC20Metadata } from "@thruputchain/client/contracts";
+import {
+  ERC20,
+  ERC20Metadata,
+  Token,
+  TokenMetadata,
+} from "@thruputchain/client/contracts";
 import { WalletError } from "@/shared/errors";
 import type { WalletNetwork, WalletToken } from "@/shared/messages";
 import { NATIVE_TOKEN } from "@/shared/tokens";
@@ -76,19 +81,24 @@ export function createTokens({ store, networks }: TokensOptions) {
     client: CoreThruputClient,
     address: ContractAddress,
   ): Promise<Omit<WalletToken, "address">> {
-    let results;
-    try {
-      ({ results } = await readViews(
+    const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
+    const read = (metadata: typeof ERC20Metadata | typeof TokenMetadata) =>
+      readViews(
         client,
         {
           calls: [
-            ERC20Metadata.v0_1.symbol.viewRequest({ address }),
-            ERC20Metadata.v0_1.name.viewRequest({ address }),
-            ERC20Metadata.v0_1.decimals.viewRequest({ address }),
+            metadata.v0_1.symbol.viewRequest({ address }),
+            metadata.v0_1.name.viewRequest({ address }),
+            metadata.v0_1.decimals.viewRequest({ address }),
           ],
         },
-        { signal: AbortSignal.timeout(READ_TIMEOUT_MS) },
-      ));
+        { signal },
+      );
+    let results;
+    try {
+      ({ results } = await read(ERC20Metadata));
+      if (results.every((result) => result.kind !== "return"))
+        ({ results } = await read(TokenMetadata));
     } catch {
       throw new WalletError(
         "unavailable",
@@ -223,23 +233,37 @@ export function createTokens({ store, networks }: TokensOptions) {
       const address = addressFromBase58(account);
       const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
       /** Each token's balance, as a decimal string, or null if unreadable. */
-      const read = (batch: readonly WalletToken[]) =>
-        readViews(
-          client,
-          {
-            calls: batch.map((token) =>
-              ERC20.v0_1.getBalanceOf.viewRequest({
-                address: addressFromBase58(token.address),
-                args: { addr: address },
-              }),
+      const read = async (batch: readonly WalletToken[]) => {
+        const balances = (
+          binding: typeof ERC20 | typeof Token,
+          tokens: readonly WalletToken[],
+        ) =>
+          readViews(
+            client,
+            {
+              calls: tokens.map((token) =>
+                binding.v0_1.getBalanceOf.viewRequest({
+                  address: addressFromBase58(token.address),
+                  args: { addr: address },
+                }),
+              ),
+            },
+            { signal },
+          ).then(({ results }) =>
+            results.map((result) =>
+              result.kind === "return" ? result.value.toString() : null,
             ),
-          },
-          { signal },
-        ).then(({ results }) =>
-          results.map((result) =>
-            result.kind === "return" ? result.value.toString() : null,
-          ),
-        );
+          );
+        const values = await balances(ERC20, batch);
+        const missing = batch.filter((_, index) => values[index] === null);
+        if (!missing.length) return values;
+        const fallback = await balances(Token, missing).catch((error) => {
+          if (classifyReadError(error, { signal }) === "unknown") throw error;
+          return [];
+        });
+        let next = 0;
+        return values.map((value) => value ?? fallback[next++] ?? null);
+      };
       /**
        * One read for every token. One token that answers with bytes the
        * client cannot decode fails the whole batch, so then each token is
