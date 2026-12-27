@@ -10,6 +10,7 @@ import { readViews } from "@thruputchain/client/actions";
 import {
   ERC20,
   ERC20Metadata,
+  needsTokenFallback,
   Token,
   TokenMetadata,
 } from "@thruputchain/client/contracts";
@@ -82,8 +83,10 @@ export function createTokens({ store, networks }: TokensOptions) {
     address: ContractAddress,
   ): Promise<Omit<WalletToken, "address">> {
     const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
-    const read = (metadata: typeof ERC20Metadata | typeof TokenMetadata) =>
-      readViews(
+    const read = async (
+      metadata: typeof ERC20Metadata | typeof TokenMetadata,
+    ) => {
+      const { results } = await readViews(
         client,
         {
           calls: [
@@ -94,11 +97,18 @@ export function createTokens({ store, networks }: TokensOptions) {
         },
         { signal },
       );
+      if (
+        results[0].kind === "unsupported" ||
+        results[2].kind === "unsupported"
+      )
+        throw new Error("Unsupported metadata response");
+      return results;
+    };
     let results;
     try {
-      ({ results } = await read(ERC20Metadata));
-      if (results[0].kind !== "return" || results[2].kind !== "return")
-        ({ results } = await read(TokenMetadata));
+      results = await read(ERC20Metadata);
+      if (needsTokenFallback(results[0]) || needsTokenFallback(results[2]))
+        results = await read(TokenMetadata);
     } catch {
       throw new WalletError(
         "unavailable",
@@ -249,20 +259,23 @@ export function createTokens({ store, networks }: TokensOptions) {
               ),
             },
             { signal },
-          ).then(({ results }) =>
-            results.map((result) =>
-              result.kind === "return" ? result.value.toString() : null,
-            ),
-          );
+          ).then(({ results }) => results);
         const values = await balances(ERC20, batch);
-        const missing = batch.filter((_, index) => values[index] === null);
-        if (!missing.length) return values;
-        const fallback = await balances(Token, missing).catch((error) => {
-          if (classifyReadError(error, { signal }) === "unknown") throw error;
-          return [];
-        });
+        const missing = batch.filter((_, index) =>
+          needsTokenFallback(values[index]!),
+        );
+        const fallback = missing.length
+          ? await balances(Token, missing).catch((error) => {
+              if (classifyReadError(error, { signal }) === "unknown")
+                throw error;
+              return [];
+            })
+          : [];
         let next = 0;
-        return values.map((value) => value ?? fallback[next++] ?? null);
+        return values.map((value) => {
+          const result = needsTokenFallback(value) ? fallback[next++] : value;
+          return result?.kind === "return" ? result.value.toString() : null;
+        });
       };
       /**
        * One read for every token. One token that answers with bytes the

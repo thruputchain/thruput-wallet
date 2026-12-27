@@ -10,10 +10,7 @@ import {
   getContractEvents,
   readTransactionInput,
 } from "@thruputchain/client/actions";
-import {
-  thruput_erc20_if,
-  thruput_token_if,
-} from "@thruputchain/client/contracts";
+import { tokenTransferEvent } from "@thruputchain/client/contracts";
 import {
   SENT_SOURCE,
   type HistoryCursors,
@@ -29,23 +26,6 @@ import { outcomeOf } from "./transactions";
 
 /** Entries that each source reads for one page. */
 const PAGE_SIZE = 10;
-const legacy = thruput_erc20_if.v0_1.events.TransferEvent;
-const standard = thruput_token_if.v0_1.events.TransferEvent;
-// One server-side union keeps both signatures on the same cursor.
-const receivedTransfer: typeof legacy = {
-  ...legacy,
-  filter(input) {
-    const filter = legacy.filter(input);
-    return {
-      ...filter,
-      topics: {
-        ...filter.topics,
-        topic0: [legacy.signature, standard.signature],
-      },
-    };
-  },
-  decode: (event) => legacy.decode(event) ?? standard.decode(event),
-};
 /**
  * Reads of one source for one page. An empty page with a cursor is not the
  * end, so a source reads on until it finds entries, up to this limit.
@@ -217,7 +197,7 @@ export function createHistory({ networks, tokens, previews }: HistoryOptions) {
           },
           async (cursor) => {
             const result = await getContractEvents(client, {
-              event: receivedTransfer,
+              event: tokenTransferEvent,
               addresses: [addressFromBase58(token.address)],
               topics: { to: owner },
               limit: PAGE_SIZE,

@@ -178,7 +178,7 @@ export function createSends({
               if (result.kind !== "return")
                 throw new WalletError(
                   "invalidInput",
-                  `The ${token.symbol} contract did not report a balance`,
+                  `Send requires ERC20. The ${token.symbol} contract did not report an ERC20 balance.`,
                 );
               return result.value;
             });

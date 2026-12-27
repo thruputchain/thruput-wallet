@@ -370,7 +370,8 @@ describe("sends", () => {
       sends.prepare({ token: TOKEN, recipient: RECIPIENT, amount: "1" }),
     ).rejects.toMatchObject({
       code: "invalidInput",
-      message: "The tUSDC contract did not report a balance",
+      message:
+        "Send requires ERC20. The tUSDC contract did not report an ERC20 balance.",
     });
   });
 });

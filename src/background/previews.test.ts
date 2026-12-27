@@ -493,6 +493,24 @@ describe("previews", () => {
     ]);
   });
 
+  it("shows an enum named amount as a case even on a tracked transfer", async () => {
+    const spec = structuredClone(ERC20Spec);
+    const erc20 = spec.interfaces.find((entry) => entry.name === "ERC20")!;
+    const transfer = erc20.methods.find(
+      (method) => method.name === "transfer",
+    )!;
+    transfer.args.find((arg) => arg.name === "amount")!.ty =
+      erc20.throws[0]!.ty;
+    deployed.set(toBase58(TOKEN), { kind: "spec", schemaVersion: 2, spec });
+    const preview = await setup({
+      tracked: [{ address: toBase58(TOKEN), symbol: "TOK", name: null }],
+    }).describe(
+      transaction([specCall(spec, TOKEN, "ERC20", "transfer", [ME, 2n])]),
+    );
+    expect(preview.calls[0]?.arguments[1]?.value).toBe("MustBeContractOwner");
+    expect(summaryOf(preview)).toBe("ERC20.transfer");
+  });
+
   it("names tracked tokens as tokens, so that none poses as an account", async () => {
     const preview = await setup({
       tracked: [

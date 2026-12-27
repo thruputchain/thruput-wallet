@@ -66,6 +66,36 @@ async function start() {
 }
 
 describe("tokens", () => {
+  it("retries null metadata and accepts zero decimals", async () => {
+    const tokens = await start();
+    actions.readViews
+      .mockResolvedValueOnce({ results: [ok(null), ok("Name"), ok(null)] })
+      .mockResolvedValueOnce({ results: [ok("NEW"), ok("Name"), ok(0n)] });
+    expect(await tokens.add(TOKEN)).toMatchObject({
+      symbol: "NEW",
+      decimals: 0,
+    });
+  });
+
+  it("does not retry unsupported metadata or balances", async () => {
+    const tokens = await start();
+    const unsupported = { kind: "unsupported" };
+    actions.readViews.mockResolvedValueOnce({
+      results: [unsupported, ok(null), ok(null)],
+    });
+    await expect(tokens.add(TOKEN)).rejects.toThrow("Could not read");
+    actions.readViews
+      .mockResolvedValueOnce({ results: [ok(null), ok(null), ok(null)] })
+      .mockResolvedValueOnce({ results: [ok("TOK"), ok(null), unsupported] });
+    await expect(tokens.add(TOKEN)).rejects.toMatchObject({
+      code: "unavailable",
+    });
+    await tokens.add(TOKEN);
+    actions.readViews.mockResolvedValueOnce({ results: [unsupported] });
+    expect((await tokens.balances(ACCOUNT)).tokens[0]?.balance).toBeNull();
+    expect(actions.readViews).toHaveBeenCalledTimes(5);
+  });
+
   it("reads Token metadata and balances when ERC20 methods are absent", async () => {
     const tokens = await start();
     const fault = { kind: "fault" };

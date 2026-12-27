@@ -4,7 +4,7 @@ import {
   toBase58,
   type CoreThruputClient,
 } from "@thruputchain/client";
-import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
+import { CxsWriter, NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
 import {
   thruput_erc20_if,
   thruput_token_if,
@@ -199,10 +199,18 @@ describe("history", () => {
     expect(actions.getContractEvents).toHaveBeenCalledOnce();
     const { event, addresses, topics } =
       actions.getContractEvents.mock.calls[0]![1];
-    expect(event.filter({ addresses, topics }).topics.topic0).toEqual([
+    const signatures = event.filter({ addresses, topics }).topics.topic0;
+    expect(signatures).toEqual([
       thruput_erc20_if.v0_1.events.TransferEvent.signature,
       thruput_token_if.v0_1.events.TransferEvent.signature,
     ]);
+    const writer = new CxsWriter();
+    writer.writeInt128(42n);
+    const data = writer.finish();
+    for (const signature of signatures) {
+      const topics = [signature, NATIVE_TOKEN_ADDRESS, NATIVE_TOKEN_ADDRESS];
+      expect(event.decode({ topics, data }).fields.amount).toBe(42n);
+    }
     expect(actions.getContractEvents).toHaveBeenCalledWith(
       client,
       expect.objectContaining({ cursor: "t-1" }),

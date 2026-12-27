@@ -23,6 +23,7 @@ import {
 } from "@thruputchain/client/actions";
 import {
   createContractCallDecoder,
+  ContractTypeKind,
   type ContractField,
   type ContractSpec,
   type ContractTypeDef,
@@ -31,7 +32,7 @@ import {
   DefaultWallet,
   ERC20Spec,
   ERC20PermitSpec,
-  InterfaceDiscoverySpec,
+  nativeTokenSpecs,
   TokenSpec,
   TokenPermitSpec,
 } from "@thruputchain/client/contracts";
@@ -142,21 +143,8 @@ function known(
 }
 
 const nativeMethods = new Map<string, Contract>();
-const nativeInterfaces = new Set([
-  "ERC20",
-  "ERC20Permit",
-  "ThruputToken",
-  "ThruputTokenPermit",
-  "ThruputTokenMint",
-  "ThruputInterfaceDiscovery",
-]);
-for (const spec of [...tokenSpecs, InterfaceDiscoverySpec]) {
-  const contract = known("builtin", {
-    ...spec,
-    interfaces: spec.interfaces.filter((entry) =>
-      nativeInterfaces.has(entry.name),
-    ),
-  });
+for (const spec of nativeTokenSpecs()) {
+  const contract = known("builtin", spec);
   for (const key of contract.parameters.keys())
     nativeMethods.set(key, contract);
 }
@@ -383,7 +371,10 @@ export function createPreviews({
         return {
           name: limits.name(parameter.name),
           value:
-            token && amounts?.has(parameter.name) && typeof value === "bigint"
+            token &&
+            amounts?.has(parameter.name) &&
+            parameter.ty.v === ContractTypeKind.I128 &&
+            typeof value === "bigint"
               ? `${formatUnits(value, token.decimals)} ${token.symbol}`
               : formatValue(value, parameter.ty, {
                   limits,
