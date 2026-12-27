@@ -295,6 +295,11 @@ function History({
       {history.isError && (
         <Notice tone="error">{errorMessage(history.error)}</Notice>
       )}
+      {pages.some((page) => page.skippedTransfers) && (
+        <Notice tone="warning">
+          Some transfer records could not be decoded.
+        </Notice>
+      )}
       {last && last.unavailable.length > 0 && (
         <Notice tone="warning">
           <span className="grid justify-items-start gap-2">

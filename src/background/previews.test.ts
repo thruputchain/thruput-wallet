@@ -494,14 +494,16 @@ describe("previews", () => {
   });
 
   it("shows an enum named amount as a case even on a tracked transfer", async () => {
-    const spec = structuredClone(ERC20Spec);
+    const artifact = structuredClone(deployed.get(toBase58(TOKEN)));
+    if (artifact?.kind !== "spec") throw new Error("Missing token fixture");
+    const { spec } = artifact;
     const erc20 = spec.interfaces.find((entry) => entry.name === "ERC20")!;
     const transfer = erc20.methods.find(
       (method) => method.name === "transfer",
     )!;
     transfer.args.find((arg) => arg.name === "amount")!.ty =
       erc20.throws[0]!.ty;
-    deployed.set(toBase58(TOKEN), { kind: "spec", schemaVersion: 2, spec });
+    deployed.set(toBase58(TOKEN), artifact);
     const preview = await setup({
       tracked: [{ address: toBase58(TOKEN), symbol: "TOK", name: null }],
     }).describe(

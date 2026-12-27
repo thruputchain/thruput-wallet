@@ -198,6 +198,9 @@ export function createHistory({ networks, tokens, previews }: HistoryOptions) {
           async (cursor) => {
             const result = await getContractEvents(client, {
               event: tokenTransferEvent,
+              onDecodeError: () => {
+                page.skippedTransfers = true;
+              },
               addresses: [addressFromBase58(token.address)],
               topics: { to: owner },
               limit: PAGE_SIZE,
