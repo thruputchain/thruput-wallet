@@ -97,7 +97,7 @@ export function createTokens({ store, networks }: TokensOptions) {
     let results;
     try {
       ({ results } = await read(ERC20Metadata));
-      if (results.every((result) => result.kind !== "return"))
+      if (results[0].kind === "fault" || results[2].kind === "fault")
         ({ results } = await read(TokenMetadata));
     } catch {
       throw new WalletError(

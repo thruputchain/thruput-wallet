@@ -5,7 +5,7 @@ import {
   toBase58,
   type CoreThruputClient,
 } from "@thruputchain/client";
-import { ERC20 } from "@thruputchain/client/contracts";
+import { ERC20, Token, TokenMetadata } from "@thruputchain/client/contracts";
 import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeBrowser } from "wxt/testing/fake-browser";
@@ -69,7 +69,9 @@ describe("tokens", () => {
   it("reads Token metadata and balances when ERC20 views fault", async () => {
     const tokens = await start();
     const fault = { kind: "fault" };
-    actions.readViews.mockResolvedValueOnce({ results: [fault, fault, fault] });
+    actions.readViews.mockResolvedValueOnce({
+      results: [fault, ok("Name"), fault],
+    });
     expect(await tokens.add(TOKEN)).toMatchObject({
       symbol: "tUSDC",
       decimals: 6,
@@ -78,6 +80,11 @@ describe("tokens", () => {
       .mockResolvedValueOnce({ results: [fault] })
       .mockResolvedValueOnce({ results: [ok(42n)] });
     expect((await tokens.balances(ACCOUNT)).tokens[0]?.balance).toBe("42");
+    const selectors = actions.readViews.mock.calls.map(
+      ([, input]) => input.calls[0].request.entrypoint,
+    );
+    expect(selectors[1]).toEqual(TokenMetadata.v0_1.symbol.entrypoint);
+    expect(selectors[3]).toEqual(Token.v0_1.getBalanceOf.entrypoint);
   });
 
   it("adds a token by Z StrKey or base58, with the metadata its contract reports", async () => {
