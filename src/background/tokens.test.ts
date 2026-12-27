@@ -66,11 +66,11 @@ async function start() {
 }
 
 describe("tokens", () => {
-  it("reads Token metadata and balances when ERC20 views fault", async () => {
+  it("reads Token metadata and balances when ERC20 methods are absent", async () => {
     const tokens = await start();
     const fault = { kind: "fault" };
     actions.readViews.mockResolvedValueOnce({
-      results: [fault, ok("Name"), fault],
+      results: [{ kind: "abort" }, ok("Name"), fault],
     });
     expect(await tokens.add(TOKEN)).toMatchObject({
       symbol: "tUSDC",
