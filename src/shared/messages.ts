@@ -228,7 +228,6 @@ export type HistoryItem = {
 
 /** One page of history, newest first. */
 export interface HistoryPage {
-  skippedTransfers?: boolean;
   /** The network that the page was read from. */
   networkId: string;
   networkHash: string;

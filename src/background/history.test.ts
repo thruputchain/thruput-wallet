@@ -132,34 +132,6 @@ const transfer = (n: number, height: bigint, amount: bigint) => ({
 });
 
 describe("history", () => {
-  it("warns about malformed transfers without stopping the token cursor", async () => {
-    actions.getContractEvents.mockImplementationOnce(async (_, query) => {
-      query.onDecodeError();
-      return {
-        events: [transfer(3, 20n, 1n)],
-        nextCursor: "older",
-        oldestIndexedBlockHeight: 5n,
-      };
-    });
-    const history = setup();
-    const page = await history.page(ACCOUNT, {
-      transactions: null,
-      tokens: { [NATIVE]: null },
-    });
-    expect(page.items).toHaveLength(1);
-    expect(page).toMatchObject({
-      skippedTransfers: true,
-      hasMore: true,
-      unavailable: [],
-    });
-    const last = await history.page(ACCOUNT, page.cursors);
-    expect(actions.getContractEvents).toHaveBeenLastCalledWith(
-      client,
-      expect.objectContaining({ cursor: "older" }),
-    );
-    expect(last.hasMore).toBe(false);
-  });
-
   it("reads sent transactions and incoming transfers", async () => {
     events.set(NATIVE, {
       events: [transfer(3, 20n, 15_000_000n)],

@@ -32,7 +32,7 @@ import {
   DefaultWallet,
   ERC20Spec,
   ERC20PermitSpec,
-  nativeTokenSpecs,
+  InterfaceDiscoverySpec,
   TokenSpec,
   TokenPermitSpec,
 } from "@thruputchain/client/contracts";
@@ -143,8 +143,21 @@ function known(
 }
 
 const nativeMethods = new Map<string, Contract>();
-for (const spec of nativeTokenSpecs()) {
-  const contract = known("builtin", spec);
+const nativeInterfaces = new Set([
+  "ERC20",
+  "ERC20Permit",
+  "ThruputToken",
+  "ThruputTokenPermit",
+  "ThruputTokenMint",
+  "ThruputInterfaceDiscovery",
+]);
+for (const spec of [...tokenSpecs, InterfaceDiscoverySpec]) {
+  const contract = known("builtin", {
+    ...spec,
+    interfaces: spec.interfaces.filter((entry) =>
+      nativeInterfaces.has(entry.name),
+    ),
+  });
   for (const key of contract.parameters.keys())
     nativeMethods.set(key, contract);
 }

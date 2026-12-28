@@ -77,6 +77,17 @@ describe("tokens", () => {
     });
   });
 
+  it("keeps ERC20 precision when Token supplies the symbol", async () => {
+    const tokens = await start();
+    actions.readViews
+      .mockResolvedValueOnce({ results: [ok(null), ok(null), ok(6n)] })
+      .mockResolvedValueOnce({ results: [ok("TOK"), ok(null), ok(9n)] });
+    expect(await tokens.add(TOKEN)).toMatchObject({
+      symbol: "TOK",
+      decimals: 6,
+    });
+  });
+
   it("does not retry unsupported metadata or balances", async () => {
     const tokens = await start();
     const unsupported = { kind: "unsupported" };
@@ -106,15 +117,18 @@ describe("tokens", () => {
       symbol: "tUSDC",
       decimals: 6,
     });
+    await tokens.add(HASH);
     actions.readViews
-      .mockResolvedValueOnce({ results: [fault] })
+      .mockResolvedValueOnce({ results: [fault, ok(7n)] })
       .mockResolvedValueOnce({ results: [ok(42n)] });
-    expect((await tokens.balances(ACCOUNT)).tokens[0]?.balance).toBe("42");
+    const { tokens: balances } = await tokens.balances(ACCOUNT);
+    expect(balances.map((token) => token.balance)).toEqual(["42", "7"]);
     const selectors = actions.readViews.mock.calls.map(
       ([, input]) => input.calls[0].request.entrypoint,
     );
     expect(selectors[1]).toEqual(TokenMetadata.v0_1.symbol.entrypoint);
-    expect(selectors[3]).toEqual(Token.v0_1.getBalanceOf.entrypoint);
+    expect(selectors[4]).toEqual(Token.v0_1.getBalanceOf.entrypoint);
+    expect(actions.readViews.mock.calls[4]![1].calls).toHaveLength(1);
   });
 
   it("adds a token by Z StrKey or base58, with the metadata its contract reports", async () => {

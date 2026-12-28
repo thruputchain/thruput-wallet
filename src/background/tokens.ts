@@ -7,10 +7,10 @@ import {
   type CoreThruputClient,
 } from "@thruputchain/client";
 import { readViews } from "@thruputchain/client/actions";
+import type { ContractViewOutcome } from "@thruputchain/client/contract";
 import {
   ERC20,
   ERC20Metadata,
-  needsTokenFallback,
   Token,
   TokenMetadata,
 } from "@thruputchain/client/contracts";
@@ -20,6 +20,14 @@ import { NATIVE_TOKEN } from "@/shared/tokens";
 import type { NetworksModule } from "./networks";
 import { MAX_SYMBOL, shown, visible } from "./preview-format";
 import type { Store } from "./store";
+
+function needsTokenFallback(result: ContractViewOutcome<unknown, unknown>) {
+  return (
+    result.kind === "fault" ||
+    result.kind === "abort" ||
+    (result.kind === "return" && result.value === null)
+  );
+}
 
 /** At most this many tokens are tracked on each network. */
 export const MAX_TOKENS = 32;
@@ -107,8 +115,14 @@ export function createTokens({ store, networks }: TokensOptions) {
     let results;
     try {
       results = await read(ERC20Metadata);
-      if (needsTokenFallback(results[0]) || needsTokenFallback(results[2]))
-        results = await read(TokenMetadata);
+      if (needsTokenFallback(results[0]) || needsTokenFallback(results[2])) {
+        const [symbol, name, decimals] = await read(TokenMetadata);
+        results = [
+          needsTokenFallback(results[0]) ? symbol : results[0],
+          needsTokenFallback(results[1]) ? name : results[1],
+          needsTokenFallback(results[2]) ? decimals : results[2],
+        ] as const;
+      }
     } catch {
       throw new WalletError(
         "unavailable",
