@@ -23,11 +23,19 @@ import {
 } from "@thruputchain/client/actions";
 import {
   createContractCallDecoder,
+  ContractTypeKind,
   type ContractField,
   type ContractSpec,
   type ContractTypeDef,
 } from "@thruputchain/client/contract";
-import { DefaultWallet, ERC20Spec } from "@thruputchain/client/contracts";
+import {
+  DefaultWallet,
+  ERC20Spec,
+  ERC20PermitSpec,
+  InterfaceDiscoverySpec,
+  TokenSpec,
+  TokenPermitSpec,
+} from "@thruputchain/client/contracts";
 import { MAX_DEFAULT_WALLET_CALLS } from "@thruputchain/client/provider";
 import type { AuthTokenNode } from "@thruputchain/protocol";
 import { WalletError } from "@/shared/errors";
@@ -70,12 +78,13 @@ const MAX_CACHED = 128;
 const selectorKey = (entrypoint: Iterable<number>) => [...entrypoint].join(",");
 
 /**
- * The ERC20 methods that move tokens, by selector, with the arguments that
+ * The standard methods that move tokens, by selector, with the arguments that
  * hold a token amount. Matching the selector, not the name, means only the
  * standard interface gets token formatting.
  */
 const AMOUNT_ARGUMENTS = new Map<string, Set<string>>();
-for (const entry of ERC20Spec.interfaces.filter((i) => i.name === "ERC20"))
+const tokenSpecs = [ERC20Spec, ERC20PermitSpec, TokenSpec, TokenPermitSpec];
+for (const entry of tokenSpecs.flatMap((spec) => spec.interfaces))
   for (const method of entry.methods) {
     const amounts = method.args
       .map((arg) => arg.name)
@@ -133,7 +142,25 @@ function known(
   };
 }
 
-const NATIVE_TOKEN_CONTRACT = known("builtin", ERC20Spec);
+const nativeMethods = new Map<string, Contract>();
+const nativeInterfaces = new Set([
+  "ERC20",
+  "ERC20Permit",
+  "ThruputToken",
+  "ThruputTokenPermit",
+  "ThruputTokenMint",
+  "ThruputInterfaceDiscovery",
+]);
+for (const spec of [...tokenSpecs, InterfaceDiscoverySpec]) {
+  const contract = known("builtin", {
+    ...spec,
+    interfaces: spec.interfaces.filter((entry) =>
+      nativeInterfaces.has(entry.name),
+    ),
+  });
+  for (const key of contract.parameters.keys())
+    nativeMethods.set(key, contract);
+}
 
 /** The preview of a transaction that the wallet cannot read at all. */
 const UNREADABLE: TransactionPreview = {
@@ -214,8 +241,6 @@ export function createPreviews({
     address: ContractAddress,
     context: "root" | "nested",
   ): Promise<Contract> {
-    if (toBase58(address) === NATIVE_TOKEN)
-      return Promise.resolve(NATIVE_TOKEN_CONTRACT);
     let deployed = false;
     return cached(
       contracts,
@@ -300,19 +325,24 @@ export function createPreviews({
     let incompleteCalls = 0;
 
     // Every read ends at the preview's deadline, as not decoded.
-    const read = async (address: ContractAddress, context: "root" | "nested") =>
-      (client &&
-        (await withTimeout(
-          contractAt(client, current, address, context),
-          deadline,
-        ))) ??
-      UNKNOWN;
+    const read = async (call: Invocation, context: "root" | "nested") => {
+      if (toBase58(call.invoked_address) === NATIVE_TOKEN)
+        return nativeMethods.get(selectorKey(call.entrypoint)) ?? UNKNOWN;
+      return (
+        (client &&
+          (await withTimeout(
+            contractAt(client, current, call.invoked_address, context),
+            deadline,
+          ))) ??
+        UNKNOWN
+      );
+    };
 
     const describeCall = async (
       call: Invocation,
       context: "root" | "nested",
     ): Promise<CallPreview> => {
-      const contract = await read(call.invoked_address, context);
+      const contract = await read(call, context);
       const view: CallPreview = {
         contract: toBase58(call.invoked_address),
         contractName: label(call.invoked_address) ?? null,
@@ -354,7 +384,10 @@ export function createPreviews({
         return {
           name: limits.name(parameter.name),
           value:
-            token && amounts?.has(parameter.name) && typeof value === "bigint"
+            token &&
+            amounts?.has(parameter.name) &&
+            parameter.ty.v === ContractTypeKind.I128 &&
+            typeof value === "bigint"
               ? `${formatUnits(value, token.decimals)} ${token.symbol}`
               : formatValue(value, parameter.ty, {
                   limits,
@@ -372,7 +405,7 @@ export function createPreviews({
     // An account address does not prove which code runs for it: a network
     // can configure another default wallet. Unwrap the root only when the
     // chain reports the native DefaultWallet.
-    const rootContract = await read(root.invoked_address, "root");
+    const rootContract = await read(root, "root");
     const unwrapped = rootContract.wallet ? walletRequests(root) : null;
     const calls = unwrapped?.calls ?? [{ invocation: root, tokens: [] }];
     const shown = calls.slice(0, MAX_DEFAULT_WALLET_CALLS);
@@ -602,7 +635,11 @@ export function summaryOf(preview: TransactionPreview): string {
  * knows the token, such as "Send 1.5 tUSDC"; other calls name the method.
  */
 function describeCall(call: CallPreview): string {
-  if (call.method !== "ERC20.transfer") return call.method ?? "Transaction";
+  if (
+    call.method !== "ERC20.transfer" &&
+    call.method !== "ThruputToken.transfer"
+  )
+    return call.method ?? "Transaction";
   const amount = call.arguments.find((arg) => arg.name === "amount")?.value;
   // A known token's amount is a number and its symbol, such as "1.5 tUSDC".
   return amount && /^\d+(\.\d+)? \S/.test(amount)

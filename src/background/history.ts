@@ -10,7 +10,10 @@ import {
   getContractEvents,
   readTransactionInput,
 } from "@thruputchain/client/actions";
-import { thruput_erc20_if } from "@thruputchain/client/contracts";
+import {
+  thruput_erc20_if,
+  thruput_token_if,
+} from "@thruputchain/client/contracts";
 import {
   SENT_SOURCE,
   type HistoryCursors,
@@ -26,6 +29,26 @@ import { outcomeOf } from "./transactions";
 
 /** Entries that each source reads for one page. */
 const PAGE_SIZE = 10;
+const erc20 = thruput_erc20_if.v0_1.events.TransferEvent;
+const tokenTransfer = thruput_token_if.v0_1.events.TransferEvent;
+// One server-side union keeps both signatures on the same cursor.
+const receivedTransfer: typeof erc20 = {
+  ...erc20,
+  filter(input) {
+    const filter = erc20.filter(input);
+    return {
+      ...filter,
+      topics: {
+        ...filter.topics,
+        topic0: [erc20.signature, tokenTransfer.signature],
+      },
+    };
+  },
+  decode(event) {
+    const decoded = erc20.decode(event) ?? tokenTransfer.decode(event);
+    return decoded && decoded.fields.amount >= 0n ? decoded : null;
+  },
+};
 /**
  * Reads of one source for one page. An empty page with a cursor is not the
  * end, so a source reads on until it finds entries, up to this limit.
@@ -197,7 +220,7 @@ export function createHistory({ networks, tokens, previews }: HistoryOptions) {
           },
           async (cursor) => {
             const result = await getContractEvents(client, {
-              event: thruput_erc20_if.v0_1.events.TransferEvent,
+              event: receivedTransfer,
               addresses: [addressFromBase58(token.address)],
               topics: { to: owner },
               limit: PAGE_SIZE,

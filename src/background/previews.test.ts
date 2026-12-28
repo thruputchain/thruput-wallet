@@ -33,6 +33,7 @@ import {
   DefaultWalletSpec,
   ERC20,
   ERC20Spec,
+  Token,
   SignedOpSpec,
 } from "@thruputchain/client/contracts";
 import { createTransaction } from "@thruputchain/client/transaction";
@@ -425,30 +426,36 @@ describe("previews", () => {
     ]);
   });
 
-  it("decodes native token transfers with the built-in interface, and names known addresses", async () => {
-    const preview = await setup().describe(
-      transaction([
-        ERC20.v0_1.transfer.invocation(NATIVE_TOKEN_ADDRESS, G, {
-          receiver: ME,
-          amount: 25_000_000n,
-        }),
-      ]),
-    );
-    expect(preview.calls[0]).toMatchObject({
-      contractName: "Native token",
-      source: "builtin",
-      method: "ERC20.transfer",
-      arguments: [
-        { name: "receiver", value: `${shown(ME)} (Main)` },
-        { name: "amount", value: "2.5 native tokens" },
-      ],
-    });
-    expect(actions.getEffectiveContractSpec).not.toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ address: NATIVE_TOKEN_ADDRESS }),
-      expect.anything(),
-    );
-  });
+  it.each([
+    ["ERC20", ERC20],
+    ["ThruputToken", Token],
+  ] as const)(
+    "decodes native %s transfers and names known addresses",
+    async (name, binding) => {
+      const preview = await setup().describe(
+        transaction([
+          binding.v0_1.transfer.invocation(NATIVE_TOKEN_ADDRESS, G, {
+            receiver: ME,
+            amount: 25_000_000n,
+          }),
+        ]),
+      );
+      expect(preview.calls[0]).toMatchObject({
+        contractName: "Native token",
+        source: "builtin",
+        method: `${name}.transfer`,
+        arguments: [
+          { name: "receiver", value: `${shown(ME)} (Main)` },
+          { name: "amount", value: "2.5 native tokens" },
+        ],
+      });
+      expect(actions.getEffectiveContractSpec).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ address: NATIVE_TOKEN_ADDRESS }),
+        expect.anything(),
+      );
+    },
+  );
 
   it("writes addresses in decoded values in Stellar mode, and keeps fields base58", async () => {
     const preview = await setup({ showAddress: addressToStrkey }).describe(
@@ -484,6 +491,26 @@ describe("previews", () => {
       { name: "spender", value: shown(VOTING_ADDRESS) },
       { name: "difference", value: "2.5 tUSDC" },
     ]);
+  });
+
+  it("shows an enum named amount as a case even on a tracked transfer", async () => {
+    const artifact = structuredClone(deployed.get(toBase58(TOKEN)));
+    if (artifact?.kind !== "spec") throw new Error("Missing token fixture");
+    const { spec } = artifact;
+    const erc20 = spec.interfaces.find((entry) => entry.name === "ERC20")!;
+    const transfer = erc20.methods.find(
+      (method) => method.name === "transfer",
+    )!;
+    transfer.args.find((arg) => arg.name === "amount")!.ty =
+      erc20.throws[0]!.ty;
+    deployed.set(toBase58(TOKEN), artifact);
+    const preview = await setup({
+      tracked: [{ address: toBase58(TOKEN), symbol: "TOK", name: null }],
+    }).describe(
+      transaction([specCall(spec, TOKEN, "ERC20", "transfer", [ME, 2n])]),
+    );
+    expect(preview.calls[0]?.arguments[1]?.value).toBe("MustBeContractOwner");
+    expect(summaryOf(preview)).toBe("ERC20.transfer");
   });
 
   it("names tracked tokens as tokens, so that none poses as an account", async () => {

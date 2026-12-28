@@ -5,7 +5,7 @@ import {
   toBase58,
   type CoreThruputClient,
 } from "@thruputchain/client";
-import { ERC20 } from "@thruputchain/client/contracts";
+import { ERC20, Token, TokenMetadata } from "@thruputchain/client/contracts";
 import { NATIVE_TOKEN_ADDRESS } from "@thruputchain/protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeBrowser } from "wxt/testing/fake-browser";
@@ -66,6 +66,71 @@ async function start() {
 }
 
 describe("tokens", () => {
+  it("retries null metadata and accepts zero decimals", async () => {
+    const tokens = await start();
+    actions.readViews
+      .mockResolvedValueOnce({ results: [ok(null), ok("Name"), ok(null)] })
+      .mockResolvedValueOnce({ results: [ok("NEW"), ok("Name"), ok(0n)] });
+    expect(await tokens.add(TOKEN)).toMatchObject({
+      symbol: "NEW",
+      decimals: 0,
+    });
+  });
+
+  it("keeps ERC20 precision when Token supplies the symbol", async () => {
+    const tokens = await start();
+    actions.readViews
+      .mockResolvedValueOnce({ results: [ok(null), ok(null), ok(6n)] })
+      .mockResolvedValueOnce({ results: [ok("TOK"), ok(null), ok(9n)] });
+    expect(await tokens.add(TOKEN)).toMatchObject({
+      symbol: "TOK",
+      decimals: 6,
+    });
+  });
+
+  it("does not retry unsupported metadata or balances", async () => {
+    const tokens = await start();
+    const unsupported = { kind: "unsupported" };
+    actions.readViews.mockResolvedValueOnce({
+      results: [unsupported, ok(null), ok(null)],
+    });
+    await expect(tokens.add(TOKEN)).rejects.toThrow("Could not read");
+    actions.readViews
+      .mockResolvedValueOnce({ results: [ok(null), ok(null), ok(null)] })
+      .mockResolvedValueOnce({ results: [ok("TOK"), ok(null), unsupported] });
+    await expect(tokens.add(TOKEN)).rejects.toMatchObject({
+      code: "unavailable",
+    });
+    await tokens.add(TOKEN);
+    actions.readViews.mockResolvedValueOnce({ results: [unsupported] });
+    expect((await tokens.balances(ACCOUNT)).tokens[0]?.balance).toBeNull();
+    expect(actions.readViews).toHaveBeenCalledTimes(5);
+  });
+
+  it("reads Token metadata and balances when ERC20 methods are absent", async () => {
+    const tokens = await start();
+    const fault = { kind: "fault" };
+    actions.readViews.mockResolvedValueOnce({
+      results: [{ kind: "abort" }, ok("Name"), fault],
+    });
+    expect(await tokens.add(TOKEN)).toMatchObject({
+      symbol: "tUSDC",
+      decimals: 6,
+    });
+    await tokens.add(HASH);
+    actions.readViews
+      .mockResolvedValueOnce({ results: [fault, ok(7n)] })
+      .mockResolvedValueOnce({ results: [ok(42n)] });
+    const { tokens: balances } = await tokens.balances(ACCOUNT);
+    expect(balances.map((token) => token.balance)).toEqual(["42", "7"]);
+    const selectors = actions.readViews.mock.calls.map(
+      ([, input]) => input.calls[0].request.entrypoint,
+    );
+    expect(selectors[1]).toEqual(TokenMetadata.v0_1.symbol.entrypoint);
+    expect(selectors[4]).toEqual(Token.v0_1.getBalanceOf.entrypoint);
+    expect(actions.readViews.mock.calls[4]![1].calls).toHaveLength(1);
+  });
+
   it("adds a token by Z StrKey or base58, with the metadata its contract reports", async () => {
     const tokens = await start();
     const added = await tokens.add(addressToStrkey(addressFromBase58(TOKEN)));
